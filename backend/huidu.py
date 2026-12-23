@@ -276,7 +276,14 @@ def _tam_oku(s: socket.socket, boyut: int) -> bytes:
     return veri
 
 
-def bolge_gonder(host: str, port: int, bolge: int, bitmap: bytes, zaman_asimi: float = 3.0) -> None:
+def onaydaki_kimlik(onay: bytes) -> str:
+    """Onaydaki 16 baytlık cihaz kimliği (hex). 2026-12: LED panel kontrolü kartı bununla tanır
+    (IP'si değişse ya da adresine başka bir cihaz gelse bile)."""
+    return onay[2:18].hex().upper()
+
+
+def bolge_gonder(host: str, port: int, bolge: int, bitmap: bytes, zaman_asimi: float = 3.0) -> str:
+    """Bölgeyi yazar; kartın cihaz kimliğini (hex) döner."""
     adimlar = [
         (KOMUT_BASLA, basla_govdesi(bolge)),
         (KOMUT_BITMAP, bitmap_govdesi(bolge, bitmap)),
@@ -286,12 +293,16 @@ def bolge_gonder(host: str, port: int, bolge: int, bitmap: bytes, zaman_asimi: f
     # için hep F6B8, bölge 1 için hep F82F). Her çerçevede yeni sayaç alınınca
     # kart 0x18'i kabul edip 0x19/0x1A'yı 05 ile reddediyordu (2026-10-12 saha).
     sayac = _sayac()
+    kimlik = ""
     try:
         with socket.create_connection((host, port), timeout=zaman_asimi) as s:
             for komut, govde in adimlar:
                 sira = _siradaki()
                 s.sendall(cerceve(komut, sira, sayac, govde))
-                onay_dogrula(_tam_oku(s, ONAY_BOYUTU), komut, sira)
+                onay = _tam_oku(s, ONAY_BOYUTU)
+                onay_dogrula(onay, komut, sira)
+                kimlik = kimlik or onaydaki_kimlik(onay)
+        return kimlik
     except HuiduHatasi:
         raise
     except OSError as e:  # socket.timeout dahil
@@ -305,8 +316,8 @@ def gonder(
     iki_bolge: bool = False,
     zaman_asimi: float = 3.0,
     genislik: int = VARSAYILAN_GORUNUR_GENISLIK,
-) -> None:
-    """Metni panele yazar. Hata durumunda HuiduHatasi fırlatır.
+) -> str:
+    """Metni panele yazar; kartın cihaz kimliğini döner. Hata durumunda HuiduHatasi fırlatır.
 
     iki_bolge=False: tüm metin bölge 0'a çizilir, bölge 1 boşaltılır (Pts.exe'nin
     yaptığı). iki_bolge=True: 1. satır bölge 0'a, 2. satır bölge 1'e, her biri
@@ -318,7 +329,7 @@ def gonder(
         bitmapler = {0: metin_bitmap(duzen[:1], genislik), 1: metin_bitmap(duzen[1:2], genislik)}
     else:
         bitmapler = {0: metin_bitmap(satirlar, genislik), 1: bytes(BITMAP_BOYUTU)}
-    _bitmapleri_gonder(host, port, bitmapler, " / ".join(s for s in satirlar if s), zaman_asimi)
+    return _bitmapleri_gonder(host, port, bitmapler, " / ".join(s for s in satirlar if s), zaman_asimi)
 
 
 # Bekleme ekranı (ör. T.P.A.O. / TRAKYA) iki bölgeli panelde: iki satır 32 px'lik
@@ -361,7 +372,7 @@ def bekleme_yazisi_gonder(
     iki_bolge: bool = False,
     zaman_asimi: float = 3.0,
     genislik: int = VARSAYILAN_GORUNUR_GENISLIK,
-) -> None:
+) -> str:
     """Panelin boştaki yazısı (ör. T.P.A.O. / TRAKYA). iki_bolge=True (32 px
     yüksek panel): satırlar tüm ekrana göre ortalanır, alt satır biraz küçük
     (bkz. bekleme_bitmapleri). iki_bolge=False: hepsi bölge 0'a, bölge 1 boş."""
@@ -370,17 +381,19 @@ def bekleme_yazisi_gonder(
         bitmapler = dict(enumerate(bekleme_bitmapleri(ust, alt, genislik)))
     else:
         bitmapler = {0: metin_bitmap([ust, alt], genislik), 1: bytes(BITMAP_BOYUTU)}
-    _bitmapleri_gonder(host, port, bitmapler, " / ".join(s for s in (ust, alt) if s), zaman_asimi)
+    return _bitmapleri_gonder(host, port, bitmapler, " / ".join(s for s in (ust, alt) if s), zaman_asimi)
 
 
-def _bitmapleri_gonder(host: str, port: int, bitmapler: dict, etiket: str, zaman_asimi: float) -> None:
+def _bitmapleri_gonder(host: str, port: int, bitmapler: dict, etiket: str, zaman_asimi: float) -> str:
     baslangic = time.monotonic()
+    kimlik = ""
     with _gonderim_kilidi(host, port):
         bekleme = time.monotonic() - baslangic
         for bolge, bitmap in bitmapler.items():
-            bolge_gonder(host, port, bolge, bitmap, zaman_asimi)
+            kimlik = bolge_gonder(host, port, bolge, bitmap, zaman_asimi) or kimlik
     # Gecikme teşhisi: kilit beklemesi (önceki gönderim sürüyordu) ve karta yazma süresi.
     logger.info(
         "Huidu panele yazıldı (%s): %s (kilit bekleme %.2f sn, karta yazma %.2f sn)",
         host, etiket, bekleme, time.monotonic() - baslangic - bekleme,
     )
+    return kimlik

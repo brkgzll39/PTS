@@ -9564,3 +9564,36 @@ def test_performans_bekcisi_olcer_alarm_verir_ve_duzelmeyi_bildirir(client, yetk
 def test_performans_ucu_yalniz_yonetici(client, yetkili_header):
     h = _rol_ile_kullanici_olustur_ve_giris_yap(client, yetkili_header, "perf_operator", "operatör")
     assert client.get("/performans", headers=h).status_code == 403
+
+
+def test_led_panel_kontrolu_ucu_ve_alarm(client, yetkili_header, monkeypatch, tmp_path):
+    """2026-12: LED kartı sabit IP'sini kaybedince (169.254'e düşünce) PTS teşhis eder."""
+    from backend import led_panel, led_saglik
+    monkeypatch.setattr(led_saglik, "_dosya", lambda: str(tmp_path / "led.json"))
+    led_saglik._sifirla_test_icin()
+    monkeypatch.setattr(led_panel, "ayarlari_oku", lambda: {**led_panel.VARSAYILAN_AYARLAR, "led_mod": "simulate"})
+    assert client.get("/led/panel-durumu", headers=yetkili_header).json() == {"huidu": False, "paneller": []}
+    ayar = {**led_panel.VARSAYILAN_AYARLAR, "led_mod": "huidu",
+            "huidu_paneller": [{"ad": "Nizamiye", "host": "172.17.1.224", "port": 6101}]}
+    monkeypatch.setattr(led_panel, "ayarlari_oku", lambda: ayar)
+    monkeypatch.setattr(led_saglik, "port_acik", lambda h, p, zaman_asimi=2.0: False)
+    monkeypatch.setattr(led_saglik, "ping", lambda h: False)
+    monkeypatch.setattr(led_saglik, "arp_mac", lambda h: None)
+    r = client.post("/led/panel-durumu/kontrol", headers=yetkili_header).json()
+    p = r["paneller"][0]
+    assert p["ad"] == "Nizamiye" and p["son_teshis"]["durum"] == "adres_yok" and "169.254" in p["son_teshis"]["mesaj"]
+    # Alarm + bildirim (led_saglik.BILDIRIM açılışta bu işleve bağlanır).
+    assert led_saglik.BILDIRIM is pts_main._led_panel_bildirimi
+    gonderilen = []
+    monkeypatch.setattr(pts_main, "_bildirim_tetikle", lambda db, t, v: gonderilen.append((t, v["mesaj"])))
+    pts_main._led_panel_bildirimi("sorun", "Nizamiye", "Nizamiye LED paneline yazılamıyor. Kart adresinde yok")
+    pts_main._led_panel_bildirimi("duzeldi", "Nizamiye", "Nizamiye LED paneline yeniden yazılabiliyor")
+    assert [t for t, _ in gonderilen] == ["led_panel", "led_panel"] and gonderilen[1][1].startswith("LED PANEL DÜZELDİ")
+    from backend import models as M
+    from backend.database import SessionLocal
+    db = SessionLocal()
+    try:
+        assert db.query(M.Alarm).filter(M.Alarm.alarm_tipi == "led_panel").count() == 1
+    finally:
+        db.close()
+    led_saglik._sifirla_test_icin()

@@ -24,6 +24,7 @@ from datetime import datetime
 from typing import Iterable, Optional, Sequence
 
 from backend import huidu
+from backend import led_saglik
 from backend import marka
 
 # DÜZELTME (2026-09-25, sistem taraması): bu modül önceden TÜM durum/hata
@@ -217,7 +218,7 @@ def _huidu_mesaj_gonder(ayarlar: dict, satirlar: Sequence[str], kamera_idleri: O
                 durum.nesil += 1
                 durum.son_mesaj = time.monotonic()
                 try:
-                    huidu.gonder(
+                    kimlik = huidu.gonder(
                         panel["host"], panel["port"], satirlar=satirlar,
                         iki_bolge=bool(ayarlar["huidu_iki_bolge"]),
                         genislik=int(ayarlar["huidu_genislik"]),
@@ -227,8 +228,10 @@ def _huidu_mesaj_gonder(ayarlar: dict, satirlar: Sequence[str], kamera_idleri: O
                     # Gönderim yarıda kalsa da (ör. kart o an meşgul) panel bekleme
                     # yazısına dönsün; önceden yarım mesajla kalabiliyordu.
                     _bekleme_yazisini_zamanla(ayarlar, panel, durum)
+            led_saglik.basarili(panel, kimlik, arka_planda=True)
         except Exception as e:  # bir panel hatası diğerlerini engellemesin
             logger.error("LED mesajı gönderilemedi (mod=huidu, panel=%s): %s", panel["ad"], e)
+            led_saglik.basarisiz(panel, e, arka_planda=True)
             basarili = False
     return basarili
 
@@ -261,12 +264,13 @@ def _bekleme_yazisina_don(panel: Optional[dict] = None, nesil: Optional[int] = N
     basarili = bool(guncel)
     for p in guncel:
         durum = _durum(p)
+        kimlik, hata = None, None
         with durum.kilit:
             if nesil is not None and nesil != durum.nesil:
                 basarili = False
                 continue
             try:
-                huidu.bekleme_yazisi_gonder(
+                kimlik = huidu.bekleme_yazisi_gonder(
                     p["host"], p["port"],
                     ust=yazi,
                     alt=str(ayarlar.get("huidu_bekleme_yazisi_2") or ""),
@@ -276,7 +280,13 @@ def _bekleme_yazisina_don(panel: Optional[dict] = None, nesil: Optional[int] = N
                 durum.son_yazim = time.monotonic()
             except Exception as e:
                 logger.error("LED bekleme yazısı gönderilemedi (mod=huidu, panel=%s): %s", p["ad"], e)
+                hata = e
                 basarili = False
+        # LED panel kontrolü (2026-12, bkz. backend/led_saglik.py): panel kilidi dışında.
+        if hata is None:
+            led_saglik.basarili(p, kimlik, arka_planda=True)
+        else:
+            led_saglik.basarisiz(p, hata, arka_planda=True)
     return basarili
 
 

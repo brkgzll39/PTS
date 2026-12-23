@@ -99,6 +99,7 @@ from backend import lisans as lisans_modulu
 from backend import totp
 from backend import gizli
 from backend import performans
+from backend import led_saglik
 from backend import marka
 from backend.vardiya_eslestirme import kayitlari_oturumlarla_eslestir
 from backend import kucuk_gorsel
@@ -1865,6 +1866,7 @@ async def _led_bekleme_yazisini_goster():
     led_panel.bekleme_yazisini_goster_arka_planda()
     # Kart yazıyı bir süre sonra bırakıyor: araç yokken düzenli yeniden yaz (2026-10-12).
     led_panel.bekleme_yenileyicisini_baslat()
+    led_saglik.BILDIRIM = _led_panel_bildirimi
 
 
 @app.on_event("startup")
@@ -8334,6 +8336,43 @@ def led_test_mesaji(
     return {"basarili": basarili, "mesaj": mesaj}
 
 
+# LED PANEL KONTROLÜ (2026-12, kullanıcı: kartlar sabit IP'de olduğu halde ara sıra
+# 169.254.x.x'e düşüyor, panele yazılamıyor). Teşhis backend/led_saglik.py'de; burada
+# alarm + bildirim ve ekran uçları.
+def _led_panel_bildirimi(olay: str, panel_ad: str, mesaj: str) -> None:
+    veri = {"olay": "led_panel", "alarm_tipi": "led_panel", "mesaj": mesaj}
+    db = SessionLocal()
+    try:
+        if olay == "sorun":
+            db.add(models.Alarm(plaka_no="SISTEM", alarm_tipi="led_panel", mesaj=f"LED PANEL: {mesaj}"[:255]))
+            db.commit()
+        else:
+            veri["mesaj"] = f"LED PANEL DÜZELDİ: {mesaj}"
+        _bildirim_tetikle(db, "led_panel", veri)
+    finally:
+        db.close()
+
+
+@app.get("/led/panel-durumu")
+def led_panel_durumu(_: models.Kullanici = Depends(_personel_girisi_gerekli)):
+    ayarlar = led_panel.ayarlari_oku()
+    if ayarlar.get("led_mod") != "huidu":
+        return {"huidu": False, "paneller": []}
+    return {"huidu": True, "paneller": led_saglik.durumlar(led_panel.huidu_panelleri(ayarlar))}
+
+
+@app.post("/led/panel-durumu/kontrol", dependencies=[Depends(_modul_gerekli("led"))])
+async def led_panel_kontrol(kullanici: models.Kullanici = Depends(_personel_girisi_gerekli)):
+    """Eşik beklemeden her panelin adresine bakar (port, ping, ARP); bildirim göndermez."""
+    _rol_dogrula(kullanici, ROL_YONETICI, ROL_OPERATOR)
+    ayarlar = led_panel.ayarlari_oku()
+    if ayarlar.get("led_mod") != "huidu":
+        raise HTTPException(400, "LED bağlantı modu Huidu değil")
+    paneller = led_panel.huidu_panelleri(ayarlar)
+    await asyncio.gather(*(asyncio.to_thread(led_saglik.elle_teshis, p) for p in paneller))
+    return {"huidu": True, "paneller": led_saglik.durumlar(paneller)}
+
+
 @app.get("/led/durum")
 def led_durumu_getir(db: Session = Depends(get_db), _: models.Kullanici = Depends(_personel_girisi_gerekli)):
     """DÜZELTME (2026-09-25, sistem taraması): `LedMesaj` tablosuna her LED
@@ -12047,6 +12086,7 @@ _ALARM_ADLARI = {
     "sunucu_kesintisi": "Sunucu kapalı kaldı", "sessiz_kamera": "Sessiz kamera", "kamera_arizasi": "Kamera arızası",
     "kamera_ayari": "Kamera ayarı", "anpr_motoru": "Plaka motoru ekran kartını kullanamıyor",
     "yazilim_guncellemesi": "Yazılım güncellemesi (güvenlik açığı)", "performans": "Performans sorunu",
+    "led_panel": "LED paneline yazılamıyor",
     "bariyer_hatasi": "Bariyer hatası", "disk_hatasi": "Disk hatası",
 }
 
@@ -12726,7 +12766,7 @@ def _goruntu_temizle_calistir(gun: int, db: Session) -> tuple[int, "datetime"]:
 KVKK_ANONIM_PLAKA = "ANONIM"
 _SISTEM_ALARM_TIPLERI = ("kamera_arizasi", "disk_hatasi", "disk_doluyor", "yedek_bozuk", "yedek_hatasi",
                          "sertifika_bitiyor", "kamera_ayari", "anpr_motoru",
-                         "yazilim_guncellemesi", "performans")
+                         "yazilim_guncellemesi", "performans", "led_panel")
 
 
 def _kayitlari_anonimlestir(gun: int, db: Session, parca: int = 1000) -> int:

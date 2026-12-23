@@ -387,6 +387,16 @@
 
         <h3 id="led">LED Paneller</h3>
         <p>Nizamiyedeki LED tabelanın bağlantı ayarları ve <b>Test Mesajı Gönder</b>. Araç geçtiğinde tabelada karşılama yazısı çıkar.</p>
+        <p><b>Panel bağlantısı</b> (Huidu kartlarında): her panelin adresi, son başarılı yazımı, kart kimliği ve MAC adresi. Panele üst üste
+          yazılamazsa (en az 3 deneme, 1 dakika) PTS kartın adresine bakar ve "LED paneline yazılamıyor" alarmı ve bildirimi verir:</p>
+        <ul>
+          <li><b>IP çakışması</b>: kartın adresini MAC'i farklı başka bir cihaz kullanıyor. Kart bu yüzden 169.254.x.x'e düşmüş olabilir;
+            bilgi işlem o MAC'teki cihazı bulup adresini değiştirmeli.</li>
+          <li><b>Adreste yok</b>: kart sabit IP'sini kaybetmiş (169.254.x.x) ya da elektriği/kablosu yok. HD2018 ile kartı bulup sabit IP'yi
+            yeniden verin ve kaydedin; ardından kartın elektriğini kesip açarak ayarın kaldığını deneyin.</li>
+          <li><b>Yanıt vermiyor</b>: kart adreste ama LED portu cevap vermiyor; yeniden başlıyor olabilir, sürerse elektriğini kesip açın.</li>
+        </ul>
+        <div class="ipucu">PTS kartın IP'sini değiştirmez. Kart yeniden yazılabilir hale gelince "düzeldi" bildirimi gelir.</div>
 
         <h3 id="site-nokta">Site / Erişim Noktası</h3>
         <p>Birden fazla tesis ya da kapı yönetiliyorsa siteler ve erişim noktaları burada tanımlanır.</p>
