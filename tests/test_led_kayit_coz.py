@@ -62,6 +62,7 @@ def test_yalniz_kartla_ilgili_ve_yayin_paketleri_ozetlenir(tmp_path):
     metin = "\n".join(lk.ozetle(lk.paketleri_oku(str(yol)), lk.mac_normalle("00-1A-2B-3C-4D-5E")))
     assert "Toplam paket: 7, seçilen: 4" in metin and "bilinen ekran yazımı (gösterilmedi): 1" in metin
     assert "UDP 172.17.1.239:50000 -> 255.255.255.255:9999" in metin and "2 paket, 1 farklı içerik" in metin
+    assert "yüksüz bağlantı paketi: 0" in metin and "[Huidu HT komut 0x55]" in metin
     assert "UDP 169.254.10.20:9999 -> 172.17.1.239:50000" in metin
     assert "(aynı içerik: #1)" in metin
     assert b"SETIP".hex() in metin and "ac1101e0" in metin
@@ -75,6 +76,24 @@ def test_birden_fazla_kart_mac(tmp_path, capsys):
     assert lk.main([str(yol), "--kart-mac", "60:00:22:01:40:00", "00-1A-2B-3C-4D-5E"]) == 0
     cikti = capsys.readouterr().out
     assert "seçilen: 4" in cikti and "00:1a:2b:3c:4d:5e, 60:00:22:01:40:00" in cikti
+
+
+def test_sahadaki_gurultu_ayiklanir_ve_hd2018_aramasi_etiketlenir(tmp_path):
+    """İlk saha kaydı (2026-12): HD2018 araması (UDP 5101->6101, komut 0x1B), Ubiquiti duyuruları,
+    IP'siz şifreli yayınlar ve PTS'nin yüksüz TCP paketleri."""
+    arama = bytes.fromhex("4854001b00281b0000000000000000000000000000000000000002000ac70706890000010e0272aa")
+    cerceveler = [
+        _cerceve(PC_MAC, YAYIN, "172.17.1.239", "172.17.1.255", "UDP", 5101, 6101, arama),
+        _cerceve(bytes.fromhex("e43883bcc364"), YAYIN, "169.254.195.100", "255.255.255.255", "UDP", 52045, 10002, b"\x01\x06LiteBeam"),
+        _cerceve(bytes.fromhex("105f026c886e"), YAYIN, "0.0.0.0", "0.0.0.0", "UDP", 50003, 21760, b"##dest:all#type:crypto#U2Fs"),
+        _cerceve(KART_MAC, PC_MAC, "64.100.1.32", "172.17.1.254", "TCP", 0, 64806, b""),
+    ]
+    yol = tmp_path / "k.pcapng"
+    yol.write_bytes(_pcapng(cerceveler))
+    metin = "\n".join(lk.ozetle(lk.paketleri_oku(str(yol)), lk.mac_normalle("00-1A-2B-3C-4D-5E")))
+    assert "seçilen: 2" in metin and "yüksüz bağlantı paketi: 1" in metin
+    assert "[Huidu HT komut 0x1B]" in metin and "LiteBeam" not in metin and "crypto" not in metin
+    assert "64.100.1.32" not in metin   # yüksüz paket akış listesinde değil
 
 
 def test_kart_mac_verilmezse_yayin_ve_yanitlari(tmp_path):

@@ -21,7 +21,8 @@ import os
 import struct
 import sys
 
-GURULTU_UDP_PORTLARI = {53, 67, 68, 123, 137, 138, 1900, 3702, 5353, 5355}
+# 10001/10002: Ubiquiti (ör. LiteBeam köprüleri) cihaz duyuruları -- sahadaki ilk kayıtta (2026-12) çoktu.
+GURULTU_UDP_PORTLARI = {53, 67, 68, 123, 137, 138, 1900, 3702, 5353, 5355, 10001, 10002}
 BILINEN_EKRAN_KOMUTLARI = {0x18, 0x19, 0x1A}   # PTS'nin panele yazma komutları (backend/huidu.py)
 HEX_SINIRI = 600                               # paket başına gösterilen en fazla bayt
 
@@ -147,6 +148,15 @@ def bilinen_ekran_yazimi_mi(p):
     return y[:2] == b"HR" and len(y) >= 21 and y[18:20] == b"\x00\x1c" and y[20] in BILINEN_EKRAN_KOMUTLARI
 
 
+def huidu_etiketi(y):
+    """Huidu çerçevesiyse komut kodunu gösterir: PC->kart "HT", kart->PC "HR" (bkz. backend/huidu.py)."""
+    if y[:2] == b"HT" and len(y) >= 7:
+        return f" [Huidu HT komut 0x{y[6]:02X}]"
+    if y[:2] == b"HR" and len(y) >= 21:
+        return f" [Huidu HR yanıt, komut 0x{y[20]:02X}]"
+    return ""
+
+
 def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
     """paketler: (zaman, linktype, çerçeve); kart_mac: bir MAC (bytes) ya da MAC listesi. Metin satırları döner."""
     kartlar = {kart_mac} if isinstance(kart_mac, bytes) else set(kart_mac or ())
@@ -163,6 +173,8 @@ def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
         p = cozumle(cerceve)
         if p is None or p["ethtip"] == 0x0806:
             continue
+        if p.get("kaynak_ip") == "0.0.0.0" and p.get("hedef_ip") == "0.0.0.0":
+            continue  # IP'siz yayınlar (sahada şifreli "#dest:all#type:crypto" duyuruları): kartla ilgisiz
         kartla = p["kaynak_mac"] in kartlar or p["hedef_mac"] in kartlar
         yayin = bool(p["hedef_mac"][0] & 1) and p["proto"] == "UDP" and not (
             {p["kaynak_port"], p["hedef_port"]} & GURULTU_UDP_PORTLARI)
@@ -198,13 +210,19 @@ def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
         port = p.get(f"{yon}_port")
         return f"{ip}:{port}" if port is not None else ip
 
+    # Yalnız yükü olan akışlar listelenir; PTS'nin kartla TCP bağlantı açıp kapatma paketleri
+    # (yüksüz) sayıya indirilir -- ilk sahada kaydında akış listesinin çoğu bunlardı.
     akislar = {}
+    yuksuz = 0
     for p in ilgili:
+        if not p["yuk"]:
+            yuksuz += 1
+            continue
         a = (p["proto"], uc(p, "kaynak"), uc(p, "hedef"), mac_metin(p["kaynak_mac"]), mac_metin(p["hedef_mac"]))
         k = akislar.setdefault(a, {"sayi": 0, "icerik": set(), "ilk": p["zaman"]})
         k["sayi"] += 1
         k["icerik"].add(p["yuk"])
-    satirlar += ["", "== Akışlar =="]
+    satirlar += ["", f"== Akışlar (yükü olanlar; yüksüz bağlantı paketi: {yuksuz}) =="]
     for (proto, kay, hed, kmac, hmac), k in sorted(akislar.items(), key=lambda x: x[1]["ilk"]):
         satirlar.append(f"{proto} {kay} -> {hed}  [{kmac} -> {hmac}]  {k['sayi']} paket, "
                         f"{len(k['icerik'])} farklı içerik, ilk +{k['ilk'] - t0:.3f} sn")
@@ -215,7 +233,8 @@ def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
     for n, p in enumerate(ilgili, 1):
         if not p["yuk"]:
             continue
-        bas = f"#{n} +{p['zaman'] - t0:.3f} sn {p['proto']} {uc(p, 'kaynak')} -> {uc(p, 'hedef')} {len(p['yuk'])} bayt"
+        bas = (f"#{n} +{p['zaman'] - t0:.3f} sn {p['proto']} {uc(p, 'kaynak')} -> {uc(p, 'hedef')} "
+               f"{len(p['yuk'])} bayt{huidu_etiketi(p['yuk'])}")
         if p["yuk"] in gorulen:
             satirlar.append(f"{bas} (aynı içerik: #{gorulen[p['yuk']]})")
             continue
