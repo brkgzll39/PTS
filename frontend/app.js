@@ -4296,6 +4296,9 @@ async function klonUyarilariYukle() {
   // SUNUCU KESİNTİSİ (2026-10-30): sunucu kapalı kaldıysa görevli bilsin.
   _kapiAlarmAlani("kapiKesintiAlani", "sunucu_kesintisi", '<i class="bi bi-power"></i> Sunucu kapalı kaldı',
     "Bu sürede geçişler canlı kaydedilemedi; kameranın hafızasından alınabilenler sisteme eklenir. Kimin kapattığını amirinize bildirin.");
+  // LED PANEL (2026-12, kullanıcı isteği): panele yazılamıyorsa görevli görsün ve yöneticiye haber versin.
+  _kapiAlarmAlani("kapiLedAlani", "led_panel", '<i class="bi bi-hdd-network"></i> LED panel bağlantı hatası',
+    "Kapıdaki LED panelde araç bilgisi görünmüyor. Sistem yöneticisine hemen haber verin; gelen araçları bu ekrandan kontrol edin.");
   _kapiAlarmAlani("kapiSessizAlani", "sessiz_kamera", '<i class="bi bi-camera-video-off"></i> Kamera plaka okumuyor',
     "Görüntü geliyor ama kamera bir süredir plaka okumuyor. Geçen araçları elle kontrol edin ve teknik birime haber verin.");
   // RESMİ ARAÇ (2026-10-30): görev emirsiz çıkış, mesai dışı hareket, geç dönüş.

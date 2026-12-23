@@ -96,6 +96,8 @@
             Kimin, neden kapattığını amirinize bildirin, sonra <span class="dugme">Kontrol ettim</span>'e basın.</li>
           <li><b>Kamera plaka okumuyor</b>: Kameranın görüntüsü geliyor ama normalde araç geçen saatlerde uzun süredir plaka okumadı
             (lens kirli, kamera döndü, plaka okuma kapandı…). Geçen araçları elle kontrol edin, teknik birime haber verin.</li>
+          <li><b>LED panel bağlantı hatası</b>: Kapıdaki LED panele yazılamıyor; panelde araç bilgisi görünmez. Sistem yöneticisine hemen
+            haber verin, gelen araçları bu ekrandan kontrol edin. Panel düzelince uyarı kendiliğinden kalkar.</li>
           <li><b>Okunamayan geçiş</b> (Kapı Kutusu kuruluysa): Yerdeki sensör araç gördü ama kamera plakayı okuyamadı. Fotoğrafa bakıp plakayı
             yazın ya da "araç değil" deyin.</li>
         </ul>
@@ -105,7 +107,7 @@
           Bu bilgi kameranın tahminidir; gece kızılötesi ışıkta renk gri/beyaz görünebilir.</p>
 
         <h4 id="sesli-uyari">Sesli uyarı</h4>
-        <p>Kara listedeki araç geçtiğinde ya da yeni bir uyarı (klon plaka, resmi araç, sunucu kapandı, kamera plaka okumuyor) geldiğinde
+        <p>Kara listedeki araç geçtiğinde ya da yeni bir uyarı (klon plaka, resmi araç, sunucu kapandı, kamera plaka okumuyor, LED panel hatası) geldiğinde
           kısa bir uyarı sesi çalar ve ekranın kenarı kırmızı yanıp söner. Sesi üst çubuktaki <span class="dugme"><i class="bi bi-volume-up-fill"></i></span>
           düğmesiyle kapatıp açabilirsiniz; tercih o bilgisayarda hatırlanır. Tarayıcı kuralı gereği ses, sayfayı açtıktan sonra
           ekrana bir kez dokunulunca çalışmaya başlar.</p>
@@ -300,6 +302,7 @@
             <tr><td>Sunucu kapalı kaldı</td><td>Sunucu 3 dakikadan uzun kapalı kaldı ya da uykuya alındı; ardından kameradan kaç geçiş aktarıldığı da bildirilir.</td></tr>
             <tr><td>Sessiz kamera</td><td>Kamera görüntü veriyor ama normalde trafik olan saatlerde uzun süredir plaka okumuyor.</td></tr>
             <tr><td>Kamera arızası</td><td>Kamera bağlantısı koptu ya da görüntü gelmiyor.</td></tr>
+            <tr><td>LED paneline yazılamıyor</td><td>LED panele üst üste yazılamadı; IP çakışması, kartın adresini kaybetmesi ya da kartın yanıt vermemesi (bkz. <a href="#led">LED Paneller</a>).</td></tr>
             <tr><td>Bariyer otomatik açılamadı</td><td>Tanımlı araç için bariyer komutu başarısız oldu.</td></tr>
           </tbody>
         </table>
@@ -396,7 +399,9 @@
             yeniden verin ve kaydedin; ardından kartın elektriğini kesip açarak ayarın kaldığını deneyin.</li>
           <li><b>Yanıt vermiyor</b>: kart adreste ama LED portu cevap vermiyor; yeniden başlıyor olabilir, sürerse elektriğini kesip açın.</li>
         </ul>
-        <div class="ipucu">PTS kartın IP'sini değiştirmez. Kart yeniden yazılabilir hale gelince "düzeldi" bildirimi gelir.</div>
+        <div class="ipucu">PTS kartın IP'sini değiştirmez. Uyarı güvenliklerin Kapı Modu ekranında da sesli olarak "LED panel bağlantı hatası"
+          diye çıkar; görevli sistem yöneticisine haber verir. Kart yeniden yazılabilir hale gelince "düzeldi" bildirimi gelir ve ekrandaki uyarı
+          kendiliğinden kalkar.</div>
 
         <h3 id="site-nokta">Site / Erişim Noktası</h3>
         <p>Birden fazla tesis ya da kapı yönetiliyorsa siteler ve erişim noktaları burada tanımlanır.</p>

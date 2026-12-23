@@ -9593,7 +9593,13 @@ def test_led_panel_kontrolu_ucu_ve_alarm(client, yetkili_header, monkeypatch, tm
     from backend.database import SessionLocal
     db = SessionLocal()
     try:
-        assert db.query(M.Alarm).filter(M.Alarm.alarm_tipi == "led_panel").count() == 1
+        # "Düzeldi" o panelin açık alarmını kapatır (Kapı Modu'ndaki uyarı kendiliğinden kalkar).
+        alarm = db.query(M.Alarm).filter(M.Alarm.alarm_tipi == "led_panel").one()
+        assert alarm.okundu is True and alarm.plaka_no == "-"
     finally:
         db.close()
+    pts_main._led_panel_bildirimi("sorun", "Lojman", "Lojman LED paneline yazılamıyor. IP çakışması")
+    pts_main._led_panel_bildirimi("duzeldi", "Nizamiye", "Nizamiye LED paneline yeniden yazılabiliyor")
+    acik = client.get("/alarmlar?sadece_acik=true&alarm_tipi=led_panel", headers=yetkili_header).json()
+    assert [a["mesaj"][:24] for a in acik] == ["LED PANEL: Lojman LED pa"]   # başka panelin düzelmesi kapatmaz
     led_saglik._sifirla_test_icin()

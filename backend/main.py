@@ -8344,10 +8344,17 @@ def _led_panel_bildirimi(olay: str, panel_ad: str, mesaj: str) -> None:
     db = SessionLocal()
     try:
         if olay == "sorun":
-            db.add(models.Alarm(plaka_no="SISTEM", alarm_tipi="led_panel", mesaj=f"LED PANEL: {mesaj}"[:255]))
+            # Alarm güvenliklerin Kapı Modu ekranında da sesli uyarıyla görünür (2026-12, kullanıcı isteği).
+            db.add(models.Alarm(plaka_no="-", alarm_tipi="led_panel", mesaj=f"LED PANEL: {mesaj}"[:255]))
             db.commit()
         else:
             veri["mesaj"] = f"LED PANEL DÜZELDİ: {mesaj}"
+            # Panel düzelince o panelin açık alarmı kapansın: güvenlik ekranındaki uyarı kendiliğinden kalkar.
+            db.query(models.Alarm).filter(
+                models.Alarm.alarm_tipi == "led_panel", models.Alarm.okundu == False,  # noqa: E712
+                models.Alarm.mesaj.like(f"LED PANEL: {panel_ad} LED paneline%"),
+            ).update({models.Alarm.okundu: True}, synchronize_session=False)
+            db.commit()
         _bildirim_tetikle(db, "led_panel", veri)
     finally:
         db.close()
