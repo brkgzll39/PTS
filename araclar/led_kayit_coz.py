@@ -10,7 +10,7 @@ seçer, aynı içerikleri tekrar etmez ve PTS'nin bilinen ekran yazımlarını s
 indirir. Çıktıyı (…_ozet.txt) gönderin; ham kaydı göndermeyin.
 
 Kullanım (PTS klasöründe, yönetici olmayan PowerShell yeterli):
-    .\\.venv\\Scripts\\python.exe led_kayit_coz.py C:\\pts_kayit\\hd2018.pcapng --kart-mac 00-1A-2B-3C-4D-5E
+    .\\.venv\\Scripts\\python.exe led_kayit_coz.py C:\\pts_kayit\\hd2018.pcapng --kart-mac 00-1A-2B-3C-4D-5E [ikinci kartın MAC'i]
 HD2018 parola sorduysa --parola-gizle ekleyin: parola sorulur (ekrana/geçmişe
 yazılmaz) ve paketlerde düz metin olarak geçiyorsa yıldızla kapatılır.
 Yalnız Python standart kütüphanesi kullanır.
@@ -148,7 +148,8 @@ def bilinen_ekran_yazimi_mi(p):
 
 
 def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
-    """paketler: (zaman, linktype, çerçeve). Metin satırları döner."""
+    """paketler: (zaman, linktype, çerçeve); kart_mac: bir MAC (bytes) ya da MAC listesi. Metin satırları döner."""
+    kartlar = {kart_mac} if isinstance(kart_mac, bytes) else set(kart_mac or ())
     toplam = 0
     ilgili = []
     yayin_uclari = set()          # yayın gönderen (ip, port): yanıtları da ilgili say
@@ -162,7 +163,7 @@ def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
         p = cozumle(cerceve)
         if p is None or p["ethtip"] == 0x0806:
             continue
-        kartla = kart_mac is not None and kart_mac in (p["kaynak_mac"], p["hedef_mac"])
+        kartla = p["kaynak_mac"] in kartlar or p["hedef_mac"] in kartlar
         yayin = bool(p["hedef_mac"][0] & 1) and p["proto"] == "UDP" and not (
             {p["kaynak_port"], p["hedef_port"]} & GURULTU_UDP_PORTLARI)
         yanit = p["proto"] == "UDP" and (p.get("hedef_ip"), p.get("hedef_port")) in yayin_uclari
@@ -181,7 +182,7 @@ def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
     satirlar = [
         "PTS LED kayıt özeti (HD2018 kart arama / IP ayarlama)",
         f"Toplam paket: {toplam}, seçilen: {len(ilgili)}, PTS'nin bilinen ekran yazımı (gösterilmedi): {ekran_sayisi}",
-        f"Kart MAC: {mac_metin(kart_mac) if kart_mac else 'verilmedi (yalnız UDP yayınları)'}",
+        f"Kart MAC: {', '.join(sorted(mac_metin(m) for m in kartlar)) if kartlar else 'verilmedi (yalnız UDP yayınları)'}",
     ]
     if gizle:
         satirlar.append("Parola: düz metin olarak geçtiği yerler * ile kapatıldı.")
@@ -234,7 +235,7 @@ def ozetle(paketler, kart_mac=None, gizle=None, en_fazla=150):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="HD2018 ağ kaydını PTS için özetler")
     ap.add_argument("dosya", help="pktmon etl2pcap ile üretilen .pcapng")
-    ap.add_argument("--kart-mac", help="LED kartının MAC adresi (PTS > LED Paneller > Panel bağlantısı)")
+    ap.add_argument("--kart-mac", nargs="+", help="LED kart(lar)ının MAC adresi (PTS > LED Paneller > Panel bağlantısı)")
     ap.add_argument("--parola-gizle", action="store_true", help="HD2018'e girilen parolayı sor ve çıktıda kapat")
     ap.add_argument("--en-fazla", type=int, default=150)
     a = ap.parse_args(argv)
@@ -242,7 +243,7 @@ def main(argv=None):
         sys.stdout.reconfigure(errors="replace")
     except AttributeError:
         pass
-    kart = mac_normalle(a.kart_mac) if a.kart_mac else None
+    kart = [mac_normalle(m) for m in a.kart_mac or ()]
     gizle = None
     if a.parola_gizle:
         parola = getpass.getpass("HD2018'e girdiğiniz parola (ekranda görünmez): ")

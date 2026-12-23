@@ -68,6 +68,15 @@ def test_yalniz_kartla_ilgili_ve_yayin_paketleri_ozetlenir(tmp_path):
     assert b"RTSP".hex() not in metin and b"NETBIOS".hex() not in metin   # kamera ve gürültü dışarıda
 
 
+def test_birden_fazla_kart_mac(tmp_path, capsys):
+    """Sahada iki kart (Nizamiye, Lojman) aynı kayıtta: ikisinin trafiği de seçilir."""
+    yol = tmp_path / "k.pcapng"
+    yol.write_bytes(_pcapng(_ornek()))
+    assert lk.main([str(yol), "--kart-mac", "60:00:22:01:40:00", "00-1A-2B-3C-4D-5E"]) == 0
+    cikti = capsys.readouterr().out
+    assert "seçilen: 4" in cikti and "00:1a:2b:3c:4d:5e, 60:00:22:01:40:00" in cikti
+
+
 def test_kart_mac_verilmezse_yayin_ve_yanitlari(tmp_path):
     yol = tmp_path / "k.pcapng"
     yol.write_bytes(_pcapng(_ornek()))
