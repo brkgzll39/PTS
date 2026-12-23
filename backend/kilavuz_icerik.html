@@ -303,6 +303,7 @@
             <tr><td>Sessiz kamera</td><td>Kamera görüntü veriyor ama normalde trafik olan saatlerde uzun süredir plaka okumuyor.</td></tr>
             <tr><td>Kamera arızası</td><td>Kamera bağlantısı koptu ya da görüntü gelmiyor.</td></tr>
             <tr><td>LED paneline yazılamıyor</td><td>LED panele üst üste yazılamadı; IP çakışması, kartın adresini kaybetmesi ya da kartın yanıt vermemesi (bkz. <a href="#led">LED Paneller</a>).</td></tr>
+            <tr><td>LED kartının ağ ayarı bozuk</td><td>Kartın kendi bildirdiği IP, maske ya da ağ geçidi bozulmuş; panel şimdilik çalışabilir (bkz. <a href="#led">LED Paneller</a>).</td></tr>
             <tr><td>Bariyer otomatik açılamadı</td><td>Tanımlı araç için bariyer komutu başarısız oldu.</td></tr>
           </tbody>
         </table>
@@ -390,7 +391,8 @@
 
         <h3 id="led">LED Paneller</h3>
         <p>Nizamiyedeki LED tabelanın bağlantı ayarları ve <b>Test Mesajı Gönder</b>. Araç geçtiğinde tabelada karşılama yazısı çıkar.</p>
-        <p><b>Panel bağlantısı</b> (Huidu kartlarında): her panelin adresi, son başarılı yazımı, kart kimliği ve MAC adresi. Panele üst üste
+        <p><b>Panel bağlantısı</b> (Huidu kartlarında): her panelin adresi, son başarılı yazımı, kart ID'si (HD2018'deki "Kart IDsi" ile aynı),
+          MAC adresi ve kartın kendi bildirdiği ağ ayarı (IP, maske, ağ geçidi). Panele üst üste
           yazılamazsa (en az 3 deneme, 1 dakika) PTS kartın adresine bakar ve "LED paneline yazılamıyor" alarmı ve bildirimi verir:</p>
         <ul>
           <li><b>IP çakışması</b>: kartın adresini MAC'i farklı başka bir cihaz kullanıyor. Kart bu yüzden 169.254.x.x'e düşmüş olabilir;
@@ -399,9 +401,17 @@
             yeniden verin ve kaydedin; ardından kartın elektriğini kesip açarak ayarın kaldığını deneyin.</li>
           <li><b>Yanıt vermiyor</b>: kart adreste ama LED portu cevap vermiyor; yeniden başlıyor olabilir, sürerse elektriğini kesip açın.</li>
         </ul>
+        <p>Bu durumlarda PTS ağda HD2018 gibi kart araması da yapar ve kart başka bir adresten yanıt veriyorsa mesajda yazar
+          (ör. "Kart aramaya 169.254.3.4 adresinde yanıt veriyor").</p>
         <div class="ipucu">PTS kartın IP'sini değiştirmez. Uyarı güvenliklerin Kapı Modu ekranında da sesli olarak "LED panel bağlantı hatası"
           diye çıkar; görevli sistem yöneticisine haber verir. Kart yeniden yazılabilir hale gelince "düzeldi" bildirimi gelir ve ekrandaki uyarı
           kendiliğinden kalkar.</div>
+        <p><b>Kart ayarı kontrolü</b>: PTS 10 dakikada bir kartların ağ ayarını okur. Maske geçersizse (ör. 239.115.211.0), ağ geçidi kartın
+          ağında değilse (ör. 164.17.0.0), IP değişmişse ya da kart 169.254.x.x'e düşmüşse panel daha çalışırken
+          <b>"LED kartının ağ ayarı bozuk"</b> alarmı ve bildirimi gelir. Böyle bir kart yeniden başlayınca ağdan düşebilir: HD2018 &gt;
+          Cihaz Yönetimi'nden kartı seçip doğru IP (ör. 172.17.1.242), maske 255.255.255.0 ve ağ geçidi 172.17.1.1'i verin. Ayar düzelince
+          "düzeldi" bildirimi gelir. Bu alarm Kapı Modu'nda gösterilmez (güvenliğin yapacağı bir şey yok). <b>Şimdi kontrol et</b> ayarı da
+          hemen okur.</p>
 
         <h3 id="site-nokta">Site / Erişim Noktası</h3>
         <p>Birden fazla tesis ya da kapı yönetiliyorsa siteler ve erişim noktaları burada tanımlanır.</p>

@@ -1915,10 +1915,10 @@
           <button class="btn btn-sm btn-outline-secondary" id="ledPanelKontrolBtn" data-rol-min="operatör" onclick="ledPanelKontrolEt()"><i class="bi bi-arrow-repeat me-1"></i>Şimdi kontrol et</button>
         </div>
         <div class="card-body p-0"><div class="table-responsive"><table class="table table-sm mb-0 align-middle">
-          <thead class="table-light"><tr><th>Panel</th><th>Adres</th><th>Durum</th><th>Son başarılı yazım</th><th>Kart kimliği / MAC</th><th>Son kontrol</th></tr></thead>
+          <thead class="table-light"><tr><th>Panel</th><th>Adres</th><th>Durum</th><th>Son başarılı yazım</th><th>Kart ID / MAC / ağ ayarı</th><th>Son kontrol</th></tr></thead>
           <tbody id="ledPanelDurumTablo"></tbody>
         </table></div>
-        <div class="small text-muted px-3 py-2">Panele üst üste yazılamazsa PTS kartın adresine bakar: adreste başka bir cihaz varsa (IP çakışması) ya da kart adresini kaybetmişse (169.254.x.x'e düşmüşse) "LED paneline yazılamıyor" alarmı ve bildirimi gelir. Kartın IP'si PTS tarafından değiştirilmez; HD2018 ile yeniden verilir.</div></div>
+        <div class="small text-muted px-3 py-2">Panele üst üste yazılamazsa PTS kartın adresine bakar: adreste başka bir cihaz varsa (IP çakışması) ya da kart adresini kaybetmişse (169.254.x.x'e düşmüşse) "LED paneline yazılamıyor" alarmı ve bildirimi gelir. Ayrıca 10 dakikada bir kartın kendi ağ ayarı okunur; maske, ağ geçidi ya da IP bozulmuşsa panel daha çalışırken "LED kartının ağ ayarı bozuk" alarmı gelir. Kartın IP'si PTS tarafından değiştirilmez; HD2018 ile yeniden verilir.</div></div>
       </div>
       <div class="row">
         <div class="col-lg-6">
@@ -2725,7 +2725,7 @@
                     <option value="anpr_motoru">Sadece plaka motoru ekran kartını kaybetti</option>
                     <option value="yazilim_guncellemesi">Sadece yazılım güncellemesi (yeni güvenlik açığı)</option>
                     <option value="performans">Sadece performans sorunu (yavaşlık, veritabanı, kayıt gönderilemiyor)</option>
-                    <option value="led_panel">Sadece LED paneline yazılamıyor (IP çakışması / adres kaybı)</option>
+                    <option value="led_panel">Sadece LED paneli (yazılamıyor / kartın ağ ayarı bozuk)</option>
                     <option value="disk_hatasi">Sadece disk/görsel yazma hatası</option>
                     <option value="disk_doluyor">Sadece disk doluluk erken uyarısı</option>
                     <option value="yedek_bozuk">Sadece otomatik yedek bozuk üretildi</option>

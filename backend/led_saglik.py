@@ -15,7 +15,12 @@ PTS ne yapar:
       adres_yok  : adreste hiçbir cihaz yok -> kart adresini kaybetmiş (169.254...)
                    ya da elektriği/kablosu yok
   * Yeni bir sorunda ve düzelince bildirir (BILDIRIM geri çağrısı, main.py kurar).
-Kartın IP'sini PTS DEĞİŞTİRMEZ (HD2018'in kullandığı protokol bilinmiyor).
+Kartın IP'sini PTS DEĞİŞTİRMEZ (HD2018'in IP ayarlama komutu henüz bilinmiyor).
+
+Kart ayarı bekçisi (2026-12, HD2018 kaydından): PTS 10 dakikada bir HD2018 gibi kart
+araması yapıp her kartın kendi bildirdiği IP / maske / ağ geçidini okur. Sahada Lojman
+kartının maskesi 239.115.211.0, ağ geçidi 164.17.0.0 olmuştu ve panel tesadüfen hâlâ
+çalışıyordu; böyle bir bozulma artık panel düşmeden "led_ayar" alarmıyla bildirilir.
 """
 import json
 import logging
@@ -29,6 +34,8 @@ import time
 from datetime import datetime
 from typing import Callable, Optional
 
+from backend import huidu
+
 logger = logging.getLogger("pts.led.saglik")
 
 ARDISIK_HATA_ESIGI = 3          # bu kadar üst üste başarısız yazım ...
@@ -38,8 +45,11 @@ MAC_YENILEME_SN = 3600          # başarılı yazımlarda MAC en fazla saatte bi
 MAC_BULUNAMADI_SN = 300         # MAC okunamadıysa (ör. kart başka alt ağda) 5 dk'da bir yeniden denenir
 TEKRAR_BILDIRIM_SN = 3600       # aynı sorun için en fazla saatte bir bildirim
 SORUN_DURUMLARI = ("cakisma", "adres_yok", "port_kapali")
+AYAR_KONTROL_SN = int(os.getenv("PTS_LED_AYAR_KONTROL_SN", "600"))   # kart ayarı okuma aralığı; 0 = kapalı
+AYAR_TEKRAR_BILDIRIM_SN = 6 * 3600   # süren ayar bozukluğu için en fazla 6 saatte bir bildirim
 
-# main.py kurar: BILDIRIM(olay, panel_ad, mesaj); olay "sorun" ya da "duzeldi".
+# main.py kurar: BILDIRIM(olay, panel_ad, mesaj); olay "sorun"/"duzeldi" (yazılamıyor)
+# ya da "ayar_sorun"/"ayar_duzeldi" (kartın ağ ayarı bozuk).
 BILDIRIM: Optional[Callable[[str, str, str], None]] = None
 
 _kilit = threading.Lock()
@@ -139,7 +149,7 @@ def teshis(host: str, port: int, bilinen_mac: Optional[str]) -> dict:
     """{durum, mesaj, mac}. Ağa yalnız bu adres için bakılır (tarama yapılmaz)."""
     if port_acik(host, port):
         return {"durum": "port_acik", "mac": None,
-                "mesaj": f"Kart {host} adresinde yanıt veriyor (IP sorunu yok); bir hata olduysa geçiciydi."}
+                "mesaj": f"Kart {host} adresinde yanıt veriyor (bağlantı sorunu yok); bir hata olduysa geçiciydi."}
     ping(host)                                     # ARP tablosuna adresi düşürmek için
     mac = arp_mac(host)
     if mac and bilinen_mac and mac != bilinen_mac:
@@ -238,6 +248,8 @@ def basarisiz(panel: dict, hata: Exception, simdi: Optional[float] = None, arka_
 
 def _teshis_et_ve_bildir(panel: dict, d: dict, bilinen_mac: Optional[str], simdi: float) -> dict:
     sonuc = teshis(panel["host"], panel["port"], bilinen_mac)
+    if sonuc["durum"] in SORUN_DURUMLARI:
+        sonuc["mesaj"] += _arama_notu(panel, d, kart_ara(_arama_hedefleri([panel])))
     with _kilit:
         d["son_teshis"] = {**sonuc, "zaman": datetime.fromtimestamp(simdi).isoformat(timespec="seconds")}
         son_bildirim = d.get("son_bildirim")
@@ -254,15 +266,160 @@ def _teshis_et_ve_bildir(panel: dict, d: dict, bilinen_mac: Optional[str], simdi
     return sonuc
 
 
-def elle_teshis(panel: dict) -> dict:
-    """Panelden 'Şimdi kontrol et': eşik beklemeden teşhis (bildirim göndermez)."""
+def elle_teshis(panel: dict, kartlar: Optional[list] = None) -> dict:
+    """Panelden 'Şimdi kontrol et': eşik beklemeden teşhis (bildirim göndermez).
+    kartlar: aynı kontroldeki kart aramasının sonucu (verilmişse teşhise eklenir)."""
     with _kilit:
         d = _durum(panel)
         bilinen_mac = d.get("mac")
     sonuc = teshis(panel["host"], panel["port"], bilinen_mac)
+    if kartlar is not None and sonuc["durum"] in SORUN_DURUMLARI:
+        sonuc["mesaj"] += _arama_notu(panel, d, kartlar)
     with _kilit:
         d["son_teshis"] = {**sonuc, "zaman": datetime.now().isoformat(timespec="seconds")}
     return sonuc
+
+
+# ------------------------------------------------------------------ kart ayarı (arama ile)
+def kart_ara(hedefler: list) -> list:
+    """huidu.kart_ara; testler bunu değiştirir (ağa yayın yapılmasın)."""
+    try:
+        return huidu.kart_ara(hedefler)
+    except OSError as exc:
+        logger.warning("Huidu kart araması yapılamadı: %s", exc)
+        return []
+
+
+def _ip_mi(s: str) -> bool:
+    return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", s or "")) and all(int(x) < 256 for x in s.split("."))
+
+
+def _ip_int(s: str) -> int:
+    return int.from_bytes(bytes(int(x) for x in s.split(".")), "big")
+
+
+def _arama_hedefleri(paneller: list) -> list:
+    """Kartların IP'leri, /24 yayın adresleri ve genel yayın (HD2018 de ikisini kullanıyor)."""
+    hedefler = []
+    for p in paneller:
+        if _ip_mi(p["host"]):
+            hedefler += [p["host"], p["host"].rsplit(".", 1)[0] + ".255"]
+    return list(dict.fromkeys(hedefler + ["255.255.255.255"]))
+
+
+def ag_ayari_sorunlari(kart: dict, beklenen_ip: Optional[str]) -> list:
+    """Kartın bildirdiği ağ ayarındaki sorunlar (boş liste = sağlam)."""
+    sorunlar = []
+    ip, maske, gw = kart["ip"], kart["maske"], kart["ag_gecidi"]
+    if ip.startswith("169.254."):
+        sorunlar.append(f"kart IP'sini kaybetmiş ({ip})")
+    elif beklenen_ip and _ip_mi(beklenen_ip) and ip != beklenen_ip:
+        sorunlar.append(f"IP değişmiş ({beklenen_ip} yerine {ip})")
+    m = _ip_int(maske)
+    ters = ~m & 0xFFFFFFFF
+    if m == 0 or ters & (ters + 1):          # maske bitleri ardışık değil (ör. 239.115.211.0)
+        sorunlar.append(f"ağ maskesi geçersiz ({maske})")
+        m = 0xFFFFFF00                       # ağ geçidini yine de /24'e göre denetle
+    if gw != "0.0.0.0" and (_ip_int(gw) & m) != (_ip_int(ip) & m):
+        sorunlar.append(f"ağ geçidi kartın ağında değil ({gw})")
+    return sorunlar
+
+
+def _kart_eslestir(panel: dict, d: dict, kartlar: list) -> Optional[dict]:
+    """Önce öğrenilmiş kimlik, sonra MAC, en son IP ile eşleştirir."""
+    for alan in ("kimlik", "mac"):
+        if d.get(alan):
+            for k in kartlar:
+                if k[alan] == d[alan]:
+                    return k
+    return next((k for k in kartlar if k["ip"] == panel["host"]), None)
+
+
+def _arama_notu(panel: dict, d: dict, kartlar: list) -> str:
+    k = _kart_eslestir(panel, d, kartlar)
+    if k is None:
+        return (" Kart ağdaki aramaya da yanıt vermedi (elektriği/kablosu yok ya da başka bir alt ağa düşmüş "
+                "olabilir; HD2018 ile arayın).")
+    yer = f"{k['ip']} adresinde" if k["ip"] != panel["host"] else "kendi adresinde"
+    return f" Kart aramaya {yer} yanıt veriyor (maske {k['maske']}, ağ geçidi {k['ag_gecidi']})."
+
+
+def kart_ayarlarini_kontrol_et(paneller: list, kartlar: Optional[list] = None,
+                               simdi: Optional[float] = None) -> list:
+    """Kartların ağ ayarını okur, bozuksa 'ayar_sorun' bildirir. Kart listesini döner."""
+    simdi = time.time() if simdi is None else simdi
+    if kartlar is None:
+        kartlar = kart_ara(_arama_hedefleri(paneller))
+    bildirimler = []
+    with _kilit:
+        kaydet = False
+        for p in paneller:
+            d = _durum(p)
+            k = _kart_eslestir(p, d, kartlar)
+            if k is None:
+                d["kart_ayari_okunamadi"] = datetime.fromtimestamp(simdi).isoformat(timespec="seconds")
+                continue
+            d["kart_ayari_okunamadi"] = None
+            d["kart_ayari"] = {**{a: k[a] for a in ("ip", "maske", "ag_gecidi", "mac", "ad")},
+                               "zaman": datetime.fromtimestamp(simdi).isoformat(timespec="seconds")}
+            if not d.get("kimlik"):
+                d["kimlik"], kaydet = k["kimlik"], True
+            if not d.get("mac"):
+                d["mac"], kaydet = k["mac"], True
+            sorunlar = ag_ayari_sorunlari(k, p["host"])
+            metin = "; ".join(sorunlar) or None
+            onceki = d.get("ayar_sorunu")
+            d["ayar_sorunu"] = metin
+            if metin:
+                son = d.get("ayar_son_bildirim")
+                if metin != onceki or son is None or simdi - son >= AYAR_TEKRAR_BILDIRIM_SN:
+                    d["ayar_son_bildirim"] = simdi
+                    bildirimler.append(("ayar_sorun", d, (
+                        f"{d['ad']} LED kartının ağ ayarı bozuk: {metin}. Kart yeniden başlayınca ağdan düşebilir; "
+                        f"HD2018'den doğru IP, maske ve ağ geçidini verin.")))
+            elif onceki:
+                d["ayar_son_bildirim"] = None
+                bildirimler.append(("ayar_duzeldi", d, (
+                    f"{d['ad']} LED kartının ağ ayarı düzeldi (IP {k['ip']}, maske {k['maske']}, "
+                    f"ağ geçidi {k['ag_gecidi']}).")))
+        if kaydet:
+            _kaydet()
+    for olay, d, mesaj in bildirimler:
+        logger.warning("LED panel %s: %s", d["ad"], mesaj)
+        _bildir(olay, d, mesaj)
+    return kartlar
+
+
+def elle_kontrol(paneller: list) -> None:
+    """'Şimdi kontrol et': tek kart araması + her panel için teşhis."""
+    kartlar = kart_ayarlarini_kontrol_et(paneller)
+    for p in paneller:
+        elle_teshis(p, kartlar)
+
+
+_bekci_baslatildi = False
+
+
+def ayar_bekcisini_baslat(ilk_bekleme: float = 60) -> None:
+    """Uygulama açılışında bir kez (main.py). Huidu modunda AYAR_KONTROL_SN'de bir kart ayarlarını okur."""
+    global _bekci_baslatildi
+    if _bekci_baslatildi or AYAR_KONTROL_SN <= 0:
+        return
+    _bekci_baslatildi = True
+
+    def _dongu():
+        time.sleep(ilk_bekleme)
+        while True:
+            try:
+                from backend import led_panel
+                ayarlar = led_panel.ayarlari_oku()
+                if ayarlar.get("led_mod") == "huidu":
+                    kart_ayarlarini_kontrol_et(led_panel.huidu_panelleri(ayarlar))
+            except Exception:
+                logger.exception("LED kart ayarı kontrolünde hata")
+            time.sleep(AYAR_KONTROL_SN)
+
+    threading.Thread(target=_dongu, name="led-ayar-bekcisi", daemon=True).start()
 
 
 def durumlar(paneller: list) -> list:
@@ -277,6 +434,8 @@ def durumlar(paneller: list) -> list:
                                  if d.get("son_basarili") else None),
                 "ardisik_hata": d.get("ardisik_hata", 0), "son_hata": d.get("son_hata"),
                 "aktif_sorun": d.get("aktif_sorun"), "son_teshis": d.get("son_teshis"),
+                "kart_id": huidu.kimlik_guid(d.get("kimlik")), "kart_ayari": d.get("kart_ayari"),
+                "kart_ayari_okunamadi": d.get("kart_ayari_okunamadi"), "ayar_sorunu": d.get("ayar_sorunu"),
             })
     return sonuc
 

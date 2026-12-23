@@ -9579,9 +9579,11 @@ def test_led_panel_kontrolu_ucu_ve_alarm(client, yetkili_header, monkeypatch, tm
     monkeypatch.setattr(led_saglik, "port_acik", lambda h, p, zaman_asimi=2.0: False)
     monkeypatch.setattr(led_saglik, "ping", lambda h: False)
     monkeypatch.setattr(led_saglik, "arp_mac", lambda h: None)
+    monkeypatch.setattr(led_saglik, "kart_ara", lambda hedefler: [])     # ağa yayın yapılmasın
     r = client.post("/led/panel-durumu/kontrol", headers=yetkili_header).json()
     p = r["paneller"][0]
     assert p["ad"] == "Nizamiye" and p["son_teshis"]["durum"] == "adres_yok" and "169.254" in p["son_teshis"]["mesaj"]
+    assert "aramaya da yanıt vermedi" in p["son_teshis"]["mesaj"] and p["kart_ayari_okunamadi"]
     # Alarm + bildirim (led_saglik.BILDIRIM açılışta bu işleve bağlanır).
     assert led_saglik.BILDIRIM is pts_main._led_panel_bildirimi
     gonderilen = []
@@ -9602,4 +9604,12 @@ def test_led_panel_kontrolu_ucu_ve_alarm(client, yetkili_header, monkeypatch, tm
     pts_main._led_panel_bildirimi("duzeldi", "Nizamiye", "Nizamiye LED paneline yeniden yazılabiliyor")
     acik = client.get("/alarmlar?sadece_acik=true&alarm_tipi=led_panel", headers=yetkili_header).json()
     assert [a["mesaj"][:24] for a in acik] == ["LED PANEL: Lojman LED pa"]   # başka panelin düzelmesi kapatmaz
+    # Kartın ağ ayarı bozuk (panel çalışıyor): ayrı "led_ayar" alarmı; düzelince yalnız o kapanır.
+    pts_main._led_panel_bildirimi("ayar_sorun", "Lojman", "Lojman LED kartının ağ ayarı bozuk: ağ maskesi geçersiz")
+    acik = client.get("/alarmlar?sadece_acik=true&alarm_tipi=led_ayar", headers=yetkili_header).json()
+    assert [a["mesaj"][:30] for a in acik] == ["LED KART AYARI: Lojman LED kar"]
+    pts_main._led_panel_bildirimi("ayar_duzeldi", "Lojman", "Lojman LED kartının ağ ayarı düzeldi")
+    assert client.get("/alarmlar?sadece_acik=true&alarm_tipi=led_ayar", headers=yetkili_header).json() == []
+    assert len(client.get("/alarmlar?sadece_acik=true&alarm_tipi=led_panel", headers=yetkili_header).json()) == 1
+    assert gonderilen[-1] == ("led_panel", "LED KART AYARI DÜZELDİ: Lojman LED kartının ağ ayarı düzeldi")
     led_saglik._sifirla_test_icin()

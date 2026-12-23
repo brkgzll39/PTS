@@ -36,6 +36,7 @@ import re
 import socket
 import threading
 import time
+import uuid
 from typing import Optional, Sequence
 
 from PIL import Image, ImageDraw, ImageFont
@@ -274,6 +275,98 @@ def _tam_oku(s: socket.socket, boyut: int) -> bytes:
             raise HuiduHatasi(f"kart bağlantıyı kapattı ({len(veri)}/{boyut} bayt onay alındı)")
         veri += parca
     return veri
+
+
+# ------------------------------------------------------------------
+# Kart arama ve ağ ayarını okuma (2026-12, HD2018 kaydından çözüldü)
+# ------------------------------------------------------------------
+# Nizamiye PC'sindeki (172.17.1.239) HD2018'in pktmon kaydı: HD2018 5 sn'de bir UDP
+# 5101'den yayın:6101'e 40 baytlık bir HT çerçevesi (komut 0x1B) gönderiyor; her kart
+# kendi UDP 6101'inden 574 baytlık bir HR yanıtı veriyor. Yanıtta (ofsetler bayt):
+#     2..18   cihaz kimliği (HD2018'deki "Kart IDsi" GUID'inin bayt dizilişi)
+#     56..60  IP, 60..64 ağ maskesi, 64..68 ağ geçidi (dördü de little-endian)
+#     68..74  MAC
+#     96..    kart adı (UTF-16LE, ör. "E62_1669371357 NİZAMİYE")
+# İstek HD2018'in gönderdiği baytların aynısıdır (sabit; bilinmeyen alanlar kayıttaki gibi).
+# Kartın IP'sini AYARLAYAN komut henüz kaydedilmedi; PTS ayarı yalnız okur.
+ARAMA_ISTEGI = bytes.fromhex("4854001b00281b" + "00" * 19 + "01000aff2fff89ff06470e0515aa")
+KOMUT_ARA = 0x1B
+ARAMA_KAYNAK_PORTU = 5101          # HD2018'in kullandığı; doluysa rastgele port
+_ARAMA_YANIT_GOVDESI = 543         # 574 baytlık yanıt (ağ ayarlı olan)
+_arama_kilidi = threading.Lock()
+
+
+def kimlik_guid(kimlik_hex: Optional[str]) -> Optional[str]:
+    """Onaydaki 16 baytlık kimliği HD2018'in gösterdiği biçime çevirir (7C60FFA7-A066-...)."""
+    try:
+        return str(uuid.UUID(bytes_le=bytes.fromhex(kimlik_hex))).upper()
+    except (TypeError, ValueError):
+        return None
+
+
+def _ip_le(b: bytes) -> str:
+    return ".".join(str(x) for x in reversed(b))
+
+
+def arama_yanitini_coz(veri: bytes) -> Optional[dict]:
+    """Kartın arama yanıtını çözer; ağ ayarlı yanıt değilse None."""
+    if (len(veri) != 31 + _ARAMA_YANIT_GOVDESI or veri[:2] != b"HR" or veri[-1] != 0xAA
+            or veri[18:20] != b"\x00\x1c" or veri[20] != KOMUT_ARA
+            or int.from_bytes(veri[21:24], "big") != _ARAMA_YANIT_GOVDESI
+            or checksum(veri[:-3]) != int.from_bytes(veri[-3:-1], "big")):
+        return None
+    ad = veri[96:192].decode("utf-16-le", errors="replace").split("\x00")[0].strip()
+    return {
+        "kimlik": veri[2:18].hex().upper(),
+        "ip": _ip_le(veri[56:60]),
+        "maske": _ip_le(veri[60:64]),
+        "ag_gecidi": _ip_le(veri[64:68]),
+        "mac": ":".join(f"{x:02x}" for x in veri[68:74]),
+        "ad": ad,
+    }
+
+
+def kart_ara(hedefler: Sequence[str] = ("255.255.255.255",), port: int = VARSAYILAN_PORT,
+             sure: float = 1.5, kaynak_port: int = ARAMA_KAYNAK_PORTU) -> list:
+    """HD2018 gibi kart araması yapar; yanıt veren kartların ağ ayarlarını döner.
+
+    hedefler: yayın ve/veya kartların IP'leri. Yalnız okuma isteğidir (HD2018 bunu
+    zaten 5 sn'de bir yayınlıyor). Aynı anda tek arama yapılır (kaynak portu ortak)."""
+    with _arama_kilidi:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            try:
+                s.bind(("", kaynak_port))
+            except OSError:
+                s.bind(("", 0))     # ör. HD2018 aynı bilgisayarda açık
+            for hedef in dict.fromkeys(hedefler):
+                try:
+                    s.sendto(ARAMA_ISTEGI, (hedef, port))
+                except OSError as e:
+                    logger.debug("Huidu arama gönderilemedi (%s): %s", hedef, e)
+            bulunan = {}
+            bitis = time.monotonic() + sure
+            while True:
+                kalan = bitis - time.monotonic()
+                if kalan <= 0:
+                    break
+                s.settimeout(kalan)
+                try:
+                    veri, (yanit_ip, _) = s.recvfrom(2048)
+                except socket.timeout:
+                    break
+                except ConnectionResetError:
+                    continue        # Windows: önceki tekil gönderime "port kapalı" (ICMP) yanıtı
+                except OSError:
+                    break
+                kart = arama_yanitini_coz(veri)
+                if kart:
+                    kart["yanit_ip"] = yanit_ip
+                    bulunan[kart["kimlik"]] = kart
+            return list(bulunan.values())
+        finally:
+            s.close()
 
 
 def onaydaki_kimlik(onay: bytes) -> str:

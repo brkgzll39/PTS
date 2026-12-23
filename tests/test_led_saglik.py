@@ -19,6 +19,7 @@ def temiz(tmp_path, monkeypatch):
     ls._sifirla_test_icin()
     bildirimler = []
     monkeypatch.setattr(ls, "BILDIRIM", lambda olay, ad, mesaj: bildirimler.append((olay, ad, mesaj)))
+    monkeypatch.setattr(ls, "kart_ara", lambda hedefler: [])     # testler ağa yayın yapmasın
     yield bildirimler
     ls._sifirla_test_icin()
 
@@ -38,7 +39,7 @@ def _ag(monkeypatch, port=False, mac=None):
 
 
 @pytest.mark.parametrize("port, mac, bilinen, durum, icerik", [
-    (True, None, "00:1a:2b:3c:4d:5e", "port_acik", "IP sorunu yok"),
+    (True, None, "00:1a:2b:3c:4d:5e", "port_acik", "bağlantı sorunu yok"),
     (False, "aa:bb:cc:dd:ee:ff", "00:1a:2b:3c:4d:5e", "cakisma", "IP çakışması"),
     (False, "00:1a:2b:3c:4d:5e", "00:1a:2b:3c:4d:5e", "port_kapali", "yeniden başlıyor"),
     (False, "aa:bb:cc:dd:ee:ff", None, "port_kapali", "henüz bilinmiyor"),
@@ -109,3 +110,92 @@ def test_huidu_gonderimi_kart_kimligini_doner_ve_led_panel_ogrenir(monkeypatch, 
     # Kart kapandı: başarısız yazım sayılır (teşhis eşiği dolmadan).
     assert led_panel._bekleme_yazisina_don() is False
     assert ls.durumlar([panel])[0]["ardisik_hata"] == 1
+
+
+# ------------------------------------------------------------------ kart ayarı bekçisi (2026-12)
+LOJMAN = {"ad": "Lojman", "host": "172.17.1.242", "port": 6101}
+
+
+def _kart(ip="172.17.1.242", maske="255.255.255.0", gw="172.17.1.1", kimlik="A4FFF27C146E2BA79B3427E022839641",
+          mac="60:00:22:01:40:00"):
+    return {"kimlik": kimlik, "ip": ip, "maske": maske, "ag_gecidi": gw, "mac": mac, "ad": "E62_1669422491 LOJMAN"}
+
+
+@pytest.mark.parametrize("kart, beklenen, sorunlar", [
+    (_kart(), "172.17.1.242", []),
+    (_kart(gw="0.0.0.0"), "172.17.1.242", []),                         # ağ geçidi tanımsız: sorun değil
+    (_kart(maske="255.255.0.0", gw="172.17.0.1"), "172.17.1.242", []),
+    (_kart(maske="239.115.211.0", gw="164.17.0.0"), "172.17.1.242",    # sahadaki Lojman
+     ["ağ maskesi geçersiz (239.115.211.0)", "ağ geçidi kartın ağında değil (164.17.0.0)"]),
+    (_kart(gw="172.17.2.1"), "172.17.1.242", ["ağ geçidi kartın ağında değil (172.17.2.1)"]),
+    (_kart(maske="0.0.0.0"), "172.17.1.242", ["ağ maskesi geçersiz (0.0.0.0)"]),
+    (_kart(ip="169.254.10.20", maske="255.255.0.0", gw="0.0.0.0"), "172.17.1.242",
+     ["kart IP'sini kaybetmiş (169.254.10.20)"]),
+    (_kart(ip="172.17.1.99"), "172.17.1.242", ["IP değişmiş (172.17.1.242 yerine 172.17.1.99)"]),
+    (_kart(ip="172.17.1.99"), "led-lojman.local", []),                 # ayarda IP değil ad varsa karşılaştırılmaz
+])
+def test_ag_ayari_sorunlari(kart, beklenen, sorunlar):
+    assert ls.ag_ayari_sorunlari(kart, beklenen) == sorunlar
+
+
+def test_bozuk_ayar_bir_kez_bildirilir_duzelince_haber(temiz):
+    bozuk = _kart(maske="239.115.211.0", gw="164.17.0.0")
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [bozuk], simdi=1000)
+    assert [(o, a) for o, a, _ in temiz] == [("ayar_sorun", "Lojman")]
+    assert "239.115.211.0" in temiz[0][2] and "HD2018" in temiz[0][2]
+    assert len("LED KART AYARI: " + temiz[0][2]) <= 255          # alarm mesajına sığar (kesilmez)
+    d = ls.durumlar([LOJMAN])[0]
+    assert d["ayar_sorunu"].startswith("ağ maskesi geçersiz") and d["kart_ayari"]["maske"] == "239.115.211.0"
+    # Aramadan kimlik ve MAC öğrenilir; kimlik HD2018 biçiminde gösterilir.
+    assert d["kart_id"] == "7CF2FFA4-6E14-A72B-9B34-27E022839641" and d["mac"] == "60:00:22:01:40:00"
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [bozuk], simdi=1600)            # 10 dk sonra: tekrar yok
+    assert len(temiz) == 1
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [bozuk], simdi=1000 + ls.AYAR_TEKRAR_BILDIRIM_SN)
+    assert len(temiz) == 2                                                   # sürüyorsa 6 saatte bir hatırlatır
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=30000)
+    assert temiz[-1][0] == "ayar_duzeldi" and "255.255.255.0" in temiz[-1][2]
+    assert ls.durumlar([LOJMAN])[0]["ayar_sorunu"] is None
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=31000)
+    assert len(temiz) == 3
+
+
+def test_ip_degisen_kart_kimliginden_bulunur(temiz):
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1000)          # kimlik öğrenildi
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart(ip="169.254.3.4", maske="255.255.0.0", gw="0.0.0.0"),
+                                             _kart(ip="172.17.1.242", kimlik="BASKA", mac="00:11:22:33:44:55")],
+                                  simdi=2000)
+    d = ls.durumlar([LOJMAN])[0]
+    assert d["kart_ayari"]["ip"] == "169.254.3.4" and "IP'sini kaybetmiş" in d["ayar_sorunu"]
+    assert temiz[-1][0] == "ayar_sorun"
+
+
+def test_aramaya_yanit_yoksa_alarm_yok_ama_gorunur(temiz):
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [], simdi=1000)
+    d = ls.durumlar([LOJMAN])[0]
+    assert temiz == [] and d["kart_ayari"] is None and d["kart_ayari_okunamadi"]
+
+
+def test_teshis_mesajina_arama_sonucu_eklenir(monkeypatch, temiz):
+    _ag(monkeypatch, port=False, mac=None)
+    monkeypatch.setattr(ls, "kart_ara", lambda h: [_kart(ip="169.254.3.4", maske="255.255.0.0", gw="0.0.0.0")])
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)              # kimlik öğrenildi
+    for i in range(ls.ARDISIK_HATA_ESIGI):
+        ls.basarisiz(LOJMAN, OSError("timed out"), simdi=100 + i * ls.SURE_ESIGI_SN)
+    mesaj = [m for o, _, m in temiz if o == "sorun"][0]
+    assert "169.254.3.4 adresinde yanıt veriyor" in mesaj
+
+
+def test_arama_hedefleri():
+    assert ls._arama_hedefleri([PANEL, LOJMAN, {"host": "led.local", "port": 6101}]) == [
+        "172.17.1.224", "172.17.1.255", "172.17.1.242", "255.255.255.255"]
+
+
+def test_elle_kontrol_tek_arama_yapar(monkeypatch, temiz):
+    _ag(monkeypatch, port=True)
+    aramalar = []
+    monkeypatch.setattr(ls, "kart_ara", lambda h: aramalar.append(h) or [_kart()])
+    ls.elle_kontrol([PANEL, LOJMAN])
+    assert len(aramalar) == 1
+    d = {p["ad"]: p for p in ls.durumlar([PANEL, LOJMAN])}
+    assert d["Lojman"]["kart_ayari"]["ip"] == "172.17.1.242" and d["Nizamiye"]["kart_ayari_okunamadi"]
+    assert d["Lojman"]["son_teshis"]["durum"] == "port_acik"

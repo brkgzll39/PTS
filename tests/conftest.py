@@ -45,6 +45,9 @@ os.environ["PTS_YEDEK_KLASORU"] = os.path.join(_TEST_DB_DIZINI, "yedekler")
 # Marka (2026-10-23): olmayan bir dosya -> TPAO varsayılanları; derlenmiş müşteri
 # paketindeki kurumsuz marka.json testlerin beklentisini değiştirmesin.
 os.environ["PTS_MARKA_FILE"] = os.path.join(_TEST_DB_DIZINI, "marka.json")
+# LED kart ayarı bekçisi (2026-12) kapalı: bir test Huidu modunu açtığında arka plandaki
+# iş parçacığı gerçek ağa kart araması (UDP yayını) yapmasın.
+os.environ["PTS_LED_AYAR_KONTROL_SN"] = "0"
 
 
 def pytest_collection_modifyitems(config, items):

@@ -789,6 +789,7 @@ function alarmTipiEtiketi(tip) {
     yazilim_guncellemesi: "Yazılım güncellemesi (güvenlik açığı)",
     performans: "Performans sorunu",
     led_panel: "LED paneline yazılamıyor",
+    led_ayar: "LED kartının ağ ayarı bozuk",
     bildirim_hatasi: "Bildirim gönderilemiyor",
     arac_uyusmazligi: "Plaka-araç uyuşmazlığı",
     kamera_arizasi: "Kamera arızası / bağlantı sorunu",
@@ -1468,7 +1469,7 @@ function _canliOlayHtml(k) {
 const _DIKKAT_IKON = { kara_liste: "bi-slash-circle", klon_plaka: "bi-copy", supheli_arac: "bi-exclamation-diamond",
   resmi_arac: "bi-briefcase", sessiz_kamera: "bi-camera-video-off", kamera_arizasi: "bi-camera-video-off",
   sunucu_kesintisi: "bi-power", bildirim_hatasi: "bi-bell-slash", bariyer_hatasi: "bi-door-closed",
-  disk_doluyor: "bi-hdd", disk_hatasi: "bi-hdd", yedek_bozuk: "bi-archive", sertifika_bitiyor: "bi-shield-exclamation", kamera_ayari: "bi-sliders", anpr_motoru: "bi-gpu-card", yazilim_guncellemesi: "bi-arrow-up-circle", performans: "bi-activity", led_panel: "bi-hdd-network" };
+  disk_doluyor: "bi-hdd", disk_hatasi: "bi-hdd", yedek_bozuk: "bi-archive", sertifika_bitiyor: "bi-shield-exclamation", kamera_ayari: "bi-sliders", anpr_motoru: "bi-gpu-card", yazilim_guncellemesi: "bi-arrow-up-circle", performans: "bi-activity", led_panel: "bi-hdd-network", led_ayar: "bi-hdd-network" };
 function _gecenSure(iso) {
   const dk = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
   if (dk < 1) return "az önce";
@@ -5960,11 +5961,17 @@ function _ledPanelDurumCiz(v) {
     // Elle kontrol alarm üretmez ama sorun bulduysa ve yazılamıyorsa rozet onu göstersin.
     const sorun = p.aktif_sorun || (p.ardisik_hata && _LED_DURUM[p.son_teshis?.durum] ? p.son_teshis.durum : null);
     const [renk, etiket] = sorun ? _LED_DURUM[sorun] || ["danger", "Sorun"]
-      : p.ardisik_hata ? ["warning text-dark", `${p.ardisik_hata} hata`] : p.son_basarili ? ["success", "Bağlı"] : ["secondary", "Bilinmiyor"];
+      : p.ardisik_hata ? ["warning text-dark", `${p.ardisik_hata} hata`]
+      : p.ayar_sorunu ? ["warning text-dark", "Ağ ayarı bozuk"] : p.son_basarili ? ["success", "Bağlı"] : ["secondary", "Bilinmiyor"];
     const t = p.son_teshis;
+    // Kartın kendi bildirdiği ağ ayarı (HD2018'deki gibi); bozuksa sarı ve neden.
+    const a = p.kart_ayari;
+    const ayar = a ? `<div class="${p.ayar_sorunu ? "text-warning-emphasis fw-semibold" : "text-muted"}">IP ${escapeHtml(a.ip)} · maske ${escapeHtml(a.maske)} · ağ geçidi ${escapeHtml(a.ag_gecidi)}</div>
+        ${p.ayar_sorunu ? `<div class="text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> ${escapeHtml(p.ayar_sorunu)}</div>` : ""}`
+      : `<div class="text-muted">${p.kart_ayari_okunamadi ? "Ağ ayarı okunamadı (kart aramaya yanıt vermedi)" : "Ağ ayarı henüz okunmadı"}</div>`;
     return `<tr><td class="fw-semibold">${escapeHtml(p.ad || "—")}</td><td><code>${escapeHtml(p.host)}:${p.port}</code></td>
       <td><span class="badge bg-${renk}">${etiket}</span></td><td>${zaman(p.son_basarili)}</td>
-      <td class="small"><div><code>${escapeHtml(p.kimlik || "—")}</code></div><div class="text-muted">${escapeHtml(p.mac || "MAC henüz okunmadı")}</div></td>
+      <td class="small"><div><code>${escapeHtml(p.kart_id || p.kimlik || "—")}</code></div><div class="text-muted">${escapeHtml(p.mac || "MAC henüz okunmadı")}</div>${ayar}</td>
       <td class="small">${t ? `${zaman(t.zaman)}<div class="text-muted">${escapeHtml(t.mesaj)}</div>` : '<span class="text-muted">—</span>'}</td></tr>`;
   }).join("") || '<tr><td colspan="6" class="text-center text-muted py-3">Tanımlı panel yok</td></tr>';
 }
@@ -7964,7 +7971,7 @@ async function bildirimAyarlariYukle() {
     const tetikleyiciEtiketleri = {
       hepsi: "Hepsi", yetkisiz: "Yetkisiz araç", kara_liste: "Kara liste",
       suresi_dolmus: "Süresi dolmuş", supheli_arac: "Şüpheli araç", klon_plaka: "Klon plaka şüphesi",
-      resmi_arac: "Resmi araç uyarısı", sunucu_kesintisi: "Sunucu kapalı kaldı", sessiz_kamera: "Sessiz kamera", kamera_ayari: "Kamera ayarı", anpr_motoru: "Plaka motoru (ekran kartı)", yazilim_guncellemesi: "Yazılım güncellemesi", performans: "Performans sorunu", led_panel: "LED paneline yazılamıyor", arac_uyusmazligi: "Plaka-araç uyuşmazlığı", bariyer_hatasi: "Bariyer hatası", kamera_arizasi: "Kamera arızası",
+      resmi_arac: "Resmi araç uyarısı", sunucu_kesintisi: "Sunucu kapalı kaldı", sessiz_kamera: "Sessiz kamera", kamera_ayari: "Kamera ayarı", anpr_motoru: "Plaka motoru (ekran kartı)", yazilim_guncellemesi: "Yazılım güncellemesi", performans: "Performans sorunu", led_panel: "LED paneline yazılamıyor", led_ayar: "LED kartının ağ ayarı bozuk", arac_uyusmazligi: "Plaka-araç uyuşmazlığı", bariyer_hatasi: "Bariyer hatası", kamera_arizasi: "Kamera arızası",
       disk_hatasi: "Disk hatası", yedek_bozuk: "Otomatik yedek bozuk", yedek_hatasi: "Otomatik yedek alınamadı",
       disk_doluyor: "Disk doluluk erken uyarısı", sertifika_bitiyor: "HTTPS sertifikası bitiyor", gunluk_ozet: "Günlük özet (her sabah)",
     };

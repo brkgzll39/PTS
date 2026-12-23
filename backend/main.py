@@ -1867,6 +1867,8 @@ async def _led_bekleme_yazisini_goster():
     # Kart yazıyı bir süre sonra bırakıyor: araç yokken düzenli yeniden yaz (2026-10-12).
     led_panel.bekleme_yenileyicisini_baslat()
     led_saglik.BILDIRIM = _led_panel_bildirimi
+    # Kartların ağ ayarını (IP/maske/ağ geçidi) 10 dk'da bir okur; bozulursa "led_ayar" alarmı (2026-12).
+    led_saglik.ayar_bekcisini_baslat()
 
 
 @app.on_event("startup")
@@ -8339,22 +8341,33 @@ def led_test_mesaji(
 # LED PANEL KONTROLÜ (2026-12, kullanıcı: kartlar sabit IP'de olduğu halde ara sıra
 # 169.254.x.x'e düşüyor, panele yazılamıyor). Teşhis backend/led_saglik.py'de; burada
 # alarm + bildirim ve ekran uçları.
+# olay -> (alarm tipi, alarm mesajı öneki, kapanacak alarmların LIKE kalıbı öneki)
+# "led_ayar": kartın ağ ayarı bozuk ama panel çalışıyor -- yöneticinin işi, Kapı Modu'nda gösterilmez.
+_LED_OLAYLARI = {
+    "sorun": ("led_panel", "LED PANEL: ", None),
+    "duzeldi": ("led_panel", "LED PANEL DÜZELDİ: ", "LED PANEL: {ad} LED paneline%"),
+    "ayar_sorun": ("led_ayar", "LED KART AYARI: ", None),
+    "ayar_duzeldi": ("led_ayar", "LED KART AYARI DÜZELDİ: ", "LED KART AYARI: {ad} LED kartının%"),
+}
+
+
 def _led_panel_bildirimi(olay: str, panel_ad: str, mesaj: str) -> None:
-    veri = {"olay": "led_panel", "alarm_tipi": "led_panel", "mesaj": mesaj}
+    tip, onek, kapat = _LED_OLAYLARI[olay]
+    veri = {"olay": "led_panel", "alarm_tipi": tip, "mesaj": f"{onek}{mesaj}" if kapat else mesaj}
     db = SessionLocal()
     try:
-        if olay == "sorun":
-            # Alarm güvenliklerin Kapı Modu ekranında da sesli uyarıyla görünür (2026-12, kullanıcı isteği).
-            db.add(models.Alarm(plaka_no="-", alarm_tipi="led_panel", mesaj=f"LED PANEL: {mesaj}"[:255]))
+        if kapat is None:
+            # "led_panel" alarmı güvenliklerin Kapı Modu ekranında da sesli uyarıyla görünür (2026-12).
+            db.add(models.Alarm(plaka_no="-", alarm_tipi=tip, mesaj=f"{onek}{mesaj}"[:255]))
             db.commit()
         else:
-            veri["mesaj"] = f"LED PANEL DÜZELDİ: {mesaj}"
-            # Panel düzelince o panelin açık alarmı kapansın: güvenlik ekranındaki uyarı kendiliğinden kalkar.
+            # Düzelince o panelin açık alarmı kapansın: ekrandaki uyarı kendiliğinden kalkar.
             db.query(models.Alarm).filter(
-                models.Alarm.alarm_tipi == "led_panel", models.Alarm.okundu == False,  # noqa: E712
-                models.Alarm.mesaj.like(f"LED PANEL: {panel_ad} LED paneline%"),
+                models.Alarm.alarm_tipi == tip, models.Alarm.okundu == False,  # noqa: E712
+                models.Alarm.mesaj.like(kapat.format(ad=panel_ad)),
             ).update({models.Alarm.okundu: True}, synchronize_session=False)
             db.commit()
+        # Bildirim tetikleyicisi ikisinde de "led_panel" (kullanıcının LED bildirim ayarı ikisini de alır).
         _bildirim_tetikle(db, "led_panel", veri)
     finally:
         db.close()
@@ -8370,13 +8383,13 @@ def led_panel_durumu(_: models.Kullanici = Depends(_personel_girisi_gerekli)):
 
 @app.post("/led/panel-durumu/kontrol", dependencies=[Depends(_modul_gerekli("led"))])
 async def led_panel_kontrol(kullanici: models.Kullanici = Depends(_personel_girisi_gerekli)):
-    """Eşik beklemeden her panelin adresine bakar (port, ping, ARP); bildirim göndermez."""
+    """Eşik beklemeden kart araması (ağ ayarı) + her panelin adresine bakar (port, ping, ARP)."""
     _rol_dogrula(kullanici, ROL_YONETICI, ROL_OPERATOR)
     ayarlar = led_panel.ayarlari_oku()
     if ayarlar.get("led_mod") != "huidu":
         raise HTTPException(400, "LED bağlantı modu Huidu değil")
     paneller = led_panel.huidu_panelleri(ayarlar)
-    await asyncio.gather(*(asyncio.to_thread(led_saglik.elle_teshis, p) for p in paneller))
+    await asyncio.to_thread(led_saglik.elle_kontrol, paneller)
     return {"huidu": True, "paneller": led_saglik.durumlar(paneller)}
 
 
@@ -12094,6 +12107,7 @@ _ALARM_ADLARI = {
     "kamera_ayari": "Kamera ayarı", "anpr_motoru": "Plaka motoru ekran kartını kullanamıyor",
     "yazilim_guncellemesi": "Yazılım güncellemesi (güvenlik açığı)", "performans": "Performans sorunu",
     "led_panel": "LED paneline yazılamıyor",
+    "led_ayar": "LED kartının ağ ayarı bozuk",
     "bariyer_hatasi": "Bariyer hatası", "disk_hatasi": "Disk hatası",
 }
 
@@ -12773,7 +12787,7 @@ def _goruntu_temizle_calistir(gun: int, db: Session) -> tuple[int, "datetime"]:
 KVKK_ANONIM_PLAKA = "ANONIM"
 _SISTEM_ALARM_TIPLERI = ("kamera_arizasi", "disk_hatasi", "disk_doluyor", "yedek_bozuk", "yedek_hatasi",
                          "sertifika_bitiyor", "kamera_ayari", "anpr_motoru",
-                         "yazilim_guncellemesi", "performans", "led_panel")
+                         "yazilim_guncellemesi", "performans", "led_panel", "led_ayar")
 
 
 def _kayitlari_anonimlestir(gun: int, db: Session, parca: int = 1000) -> int:

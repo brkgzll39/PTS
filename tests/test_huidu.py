@@ -586,3 +586,99 @@ def test_plaka_iki_satira_bolunmez(plaka):
 
 def test_tek_satira_hic_sigmayan_metin_yine_bolunur():
     assert len(huidu.satirlari_duzenle(["HOS GELDINIZ SAYIN MISAFIRIMIZ"])) == 2
+
+
+# ------------------------------------------------------------------ kart arama (2026-12)
+# Nizamiye kartının HD2018 aramasına UDP yanıtı (574 bayt), 172.17.1.239'daki pktmon
+# kaydından (2026-12-23). Sondaki sıfırlar kısaltıldı.
+YAKALANAN_ARAMA_YANITI = bytes.fromhex(
+    "4852A7FF607C66A090C1F45F27020B869458001C1B00021F00000001000AFF2FFF89FF06430E00400020010100000100"
+    "0100000100000000E00111AC00FFFFFF010111AC6000220001D1FFFF00000000A7FF607C66A090C1F45F27020B869458"
+    "4500360032005F00310036003600390033003700310033003500370020004E0030015A0041004D003001590045000000"
+    "000000000000000000000000000000000000000000000000000400000008000800000008001000080004001000080008"
+    "7D742CC3AD958011005460013560000000313131000000000000000000000102060083000000FFFFFFFF500020001000"
+    "000002000000000000000000000000010000000078482010340000000000000000000000000000000000000000000000"
+    "0000000000000000000000000000000000000000000028500060520805010153422E0061202461084004042C010C0823"
+    "0E4249426801000072610225082162212560"
+) + bytes(214) + bytes.fromhex("020000366EAA")
+# HD2018'in 5 sn'de bir yayınladığı istek (aynı kayıt).
+YAKALANAN_ARAMA_ISTEGI = bytes.fromhex(
+    "4854001b00281b0000000000000000000000000000000000000001000aff2fff89ff06470e0515aa")
+
+
+def _yanit_degistir(yanit: bytes, **alanlar) -> bytes:
+    """Yakalanan yanıtta IP/maske/ağ geçidini değiştirip sağlama toplamını yeniler."""
+    b = bytearray(yanit)
+    for ofset, ad in ((56, "ip"), (60, "maske"), (64, "ag_gecidi")):
+        if ad in alanlar:
+            b[ofset:ofset + 4] = bytes(int(x) for x in reversed(alanlar[ad].split(".")))
+    b[-3:-1] = huidu.checksum(bytes(b[:-3])).to_bytes(2, "big")
+    return bytes(b)
+
+
+def test_arama_istegi_hd2018_ile_ayni():
+    assert huidu.ARAMA_ISTEGI == YAKALANAN_ARAMA_ISTEGI
+
+
+def test_arama_yaniti_hd2018_ekranindaki_degerleri_verir():
+    k = huidu.arama_yanitini_coz(YAKALANAN_ARAMA_YANITI)
+    assert k == {"kimlik": CIHAZ_ID.hex().upper(), "ip": "172.17.1.224", "maske": "255.255.255.0",
+                 "ag_gecidi": "172.17.1.1", "mac": "60:00:22:00:01:d1", "ad": "E62_1669371357 NİZAMİYE"}
+    # HD2018'deki "Kart IDsi" ile aynı biçim.
+    assert huidu.kimlik_guid(k["kimlik"]) == "7C60FFA7-A066-C190-F45F-27020B869458"
+    assert huidu.kimlik_guid(None) is None and huidu.kimlik_guid("ABCD") is None
+
+
+def test_lojmanin_bozuk_ayari_okunur():
+    """Sahada (2026-12) HD2018'de görülen: maske 239.115.211.0, ağ geçidi 164.17.0.0."""
+    bozuk = _yanit_degistir(YAKALANAN_ARAMA_YANITI, ip="172.17.1.242", maske="239.115.211.0", ag_gecidi="164.17.0.0")
+    k = huidu.arama_yanitini_coz(bozuk)
+    assert (k["ip"], k["maske"], k["ag_gecidi"]) == ("172.17.1.242", "239.115.211.0", "164.17.0.0")
+
+
+@pytest.mark.parametrize("bozma", [
+    lambda b: b[:-3] + bytes([b[-3] ^ 1]) + b[-2:],      # sağlama toplamı
+    lambda b: b"HT" + b[2:],                              # yanıt değil
+    lambda b: b[:20] + bytes([0x18]) + b[21:],            # başka komut
+    lambda b: b[:200],                                    # kısa
+    lambda b: b"",
+])
+def test_gecersiz_arama_yaniti_reddedilir(bozma):
+    assert huidu.arama_yanitini_coz(bozma(YAKALANAN_ARAMA_YANITI)) is None
+
+
+def test_kart_ara_udp_ile_yanit_toplar():
+    """Sahte kart: UDP'de isteği bekler, HD2018 kaydındaki yanıtı (iki kez, kartlar gibi) yollar;
+    araya bozuk bir paket karışır. Sonuç kimliğe göre tekilleşir."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    s.settimeout(3)
+    gelen = []
+
+    def kart():
+        try:
+            veri, adres = s.recvfrom(2048)
+        except socket.timeout:
+            return
+        gelen.append(veri)
+        for paket in (b"cop", YAKALANAN_ARAMA_YANITI, YAKALANAN_ARAMA_YANITI):
+            s.sendto(paket, adres)
+
+    t = threading.Thread(target=kart)
+    t.start()
+    try:
+        kartlar = huidu.kart_ara(["127.0.0.1"], port=s.getsockname()[1], sure=1.0, kaynak_port=0)
+    finally:
+        t.join()
+        s.close()
+    assert gelen == [YAKALANAN_ARAMA_ISTEGI]
+    assert len(kartlar) == 1 and kartlar[0]["ip"] == "172.17.1.224" and kartlar[0]["yanit_ip"] == "127.0.0.1"
+
+
+def test_kart_ara_yanit_yoksa_bos_doner():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))          # isteği alır ama yanıt vermez
+    try:
+        assert huidu.kart_ara(["127.0.0.1"], port=s.getsockname()[1], sure=0.3, kaynak_port=0) == []
+    finally:
+        s.close()
