@@ -199,3 +199,128 @@ def test_elle_kontrol_tek_arama_yapar(monkeypatch, temiz):
     d = {p["ad"]: p for p in ls.durumlar([PANEL, LOJMAN])}
     assert d["Lojman"]["kart_ayari"]["ip"] == "172.17.1.242" and d["Nizamiye"]["kart_ayari_okunamadi"]
     assert d["Lojman"]["son_teshis"]["durum"] == "port_acik"
+
+
+# ------------------------------------------------------------------ ağ ayarını yazma (2026-12-23)
+@pytest.fixture
+def yazim(monkeypatch):
+    """huidu.ag_ayari_yaz'ı kaydeder; kart yazılan ayarı sonraki aramada bildirir."""
+    yazilan, durum = [], {"kart": _kart(maske="239.115.211.0", gw="164.17.0.0"), "hata": None, "uygula": True}
+
+    def yaz(host, kimlik, ip, maske, gw, mac, **kw):
+        if durum["hata"]:
+            raise ls.huidu.HuiduHatasi(durum["hata"])
+        assert kw.get("port") == 6101
+        yazilan.append((host, kimlik, ip, maske, gw, mac))
+        if durum["uygula"]:
+            durum["kart"] = _kart(ip=ip, maske=maske, gw=gw)
+
+    monkeypatch.setattr(ls.huidu, "ag_ayari_yaz", yaz)
+    monkeypatch.setattr(ls, "kart_ara", lambda h: [dict(durum["kart"], yanit_ip=durum["kart"]["ip"])])
+    monkeypatch.setattr(ls, "DOGRULAMA_BEKLEME_SN", 0)
+    return yazilan, durum
+
+
+def test_saglam_ayar_ogrenilir_ve_saklanir(temiz):
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    assert ls.durumlar([LOJMAN])[0]["saglam_ayar"] == {"maske": "255.255.255.0", "ag_gecidi": "172.17.1.1"}
+    ls._sifirla_test_icin()                                     # PTS yeniden başladı
+    assert ls.durumlar([LOJMAN])[0]["saglam_ayar"] == {"maske": "255.255.255.0", "ag_gecidi": "172.17.1.1"}
+    # Bozuk ayar ve başka IP'deki sağlam ayar öğrenilmez.
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart(maske="239.115.211.0", gw="164.17.0.0")], simdi=2)
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart(ip="172.17.1.99", maske="255.255.0.0", gw="172.17.0.1")], simdi=3)
+    assert ls.durumlar([LOJMAN])[0]["saglam_ayar"]["maske"] == "255.255.255.0"
+
+
+def test_otomatik_duzeltme_kapaliyken_yazmaz(temiz, yazim):
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], simdi=2, arka_planda=False)
+    assert yazim[0] == [] and temiz[-1][0] == "ayar_sorun"
+
+
+def test_otomatik_duzeltme_sahadaki_lojman(temiz, yazim):
+    """Lojman: maske 239.115.211.0 / ağ geçidi 164.17.0.0 -> son sağlam ayar yazılır, doğrulanır."""
+    yazilan, durum = yazim
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)                 # sağlamken öğrenildi
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], simdi=1000, otomatik_duzelt=True, arka_planda=False)
+    assert yazilan == [("172.17.1.242", "A4FFF27C146E2BA79B3427E022839641", "172.17.1.242", "255.255.255.0",
+                        "172.17.1.1", "60:00:22:01:40:00")]
+    olaylar = [o for o, _, _ in temiz]
+    assert olaylar == ["ayar_sorun", "ayar_duzeldi"] and "PTS kartın ayarını yeniden yazdı" in temiz[-1][2]
+    assert "otomatik olarak yeniden yazıyor" in temiz[0][2] and len("LED KART AYARI: " + temiz[0][2]) <= 255
+    d = ls.durumlar([LOJMAN])[0]
+    assert d["ayar_sorunu"] is None and d["son_duzeltme"]["durum"] == "basarili" and d["son_duzeltme"]["neden"] == "otomatik"
+    # Yeniden bozulursa 6 saat dolmadan tekrar yazılmaz.
+    durum["kart"] = _kart(maske="239.115.211.0", gw="164.17.0.0")
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], simdi=2000, otomatik_duzelt=True, arka_planda=False)
+    assert len(yazilan) == 1
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], simdi=1000 + ls.OTOMATIK_DUZELTME_ARALIK_SN, otomatik_duzelt=True,
+                                  arka_planda=False)
+    assert len(yazilan) == 2
+
+
+def test_yazim_once_kartin_bildirdigi_ipye_sonra_yanit_adresine(temiz, yazim, monkeypatch):
+    yazilan, durum = yazim
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    durum["kart"] = _kart(maske="239.115.211.0", gw="164.17.0.0")
+    denenen = []
+    eski = ls.huidu.ag_ayari_yaz
+
+    def yaz(host, *a, **kw):
+        denenen.append(host)
+        if host == "172.17.1.242":
+            raise ls.huidu.HuiduHatasi("Connection refused")
+        return eski(host, *a, **kw)
+    monkeypatch.setattr(ls.huidu, "ag_ayari_yaz", yaz)
+    monkeypatch.setattr(ls, "kart_ara", lambda h: [dict(durum["kart"], yanit_ip="192.0.2.2")])
+    assert ls.ag_ayarini_yaz(LOJMAN, "elle")["durum"] == "basarili"
+    assert denenen == ["172.17.1.242", "192.0.2.2"]
+
+
+def test_dusmus_karta_eski_adresinden_yazilir(temiz, yazim):
+    """Kart 169.254'e düşmüş: komut kartın ŞU ANKİ adresine gider, yazılan IP panelin adresi."""
+    yazilan, durum = yazim
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    durum["kart"] = _kart(ip="169.254.3.4", maske="255.255.0.0", gw="0.0.0.0")
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], simdi=1000, otomatik_duzelt=True, arka_planda=False)
+    assert yazilan[0][0] == "169.254.3.4" and yazilan[0][2:5] == ("172.17.1.242", "255.255.255.0", "172.17.1.1")
+
+
+def test_otomatik_duzeltme_basarisizsa_bildirilir(temiz, yazim):
+    yazilan, durum = yazim
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    durum["hata"] = "timed out"
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], simdi=1000, otomatik_duzelt=True, arka_planda=False)
+    assert [o for o, _, _ in temiz] == ["ayar_sorun", "ayar_sorun"]
+    assert "otomatik düzeltilemedi" in temiz[-1][2] and temiz[-1][2].startswith("Lojman LED kartının")
+    assert ls.durumlar([LOJMAN])[0]["son_duzeltme"]["durum"] == "basarisiz"
+
+
+def test_kart_onaylayip_uygulamazsa_basarisiz(temiz, yazim):
+    yazilan, durum = yazim
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    durum["uygula"] = False
+    s = ls.ag_ayarini_yaz(LOJMAN, "elle")
+    assert s["durum"] == "basarisiz" and "yeniden okunan ayar beklenen değil" in s["mesaj"] and len(yazilan) == 1
+    assert not any("otomatik" in m for _, _, m in temiz)                      # elle: bildirim yok
+
+
+@pytest.mark.parametrize("hazirlik, icerik", [
+    (lambda: None, "kimliği henüz öğrenilmedi"),                          # kart hiç tanınmadı
+    (lambda: ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart(maske="239.115.211.0", gw="164.17.0.0")], simdi=1),
+     "sağlam maske/ağ geçidi henüz bilinmiyor"),                           # hiç sağlam okunmadı
+    (lambda: ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart(kimlik="BASKA", mac="00:11:22:33:44:55",
+                                                            maske="255.255.255.0")], simdi=1),
+     "farklı bir kart"),                                                   # adreste başka kart vardı
+])
+def test_bilinmeyen_kart_yazilmaz(temiz, yazim, hazirlik, icerik):
+    hazirlik()
+    s = ls.ag_ayarini_yaz(LOJMAN, "elle")
+    assert s["durum"] == "basarisiz" and icerik in s["mesaj"] and yazim[0] == []
+
+
+def test_kart_aramada_yoksa_yazilmaz(temiz, yazim, monkeypatch):
+    ls.kart_ayarlarini_kontrol_et([LOJMAN], [_kart()], simdi=1)
+    monkeypatch.setattr(ls, "kart_ara", lambda h: [])
+    s = ls.ag_ayarini_yaz(LOJMAN, "elle")
+    assert s["durum"] == "basarisiz" and "yanıt vermedi" in s["mesaj"] and yazim[0] == []

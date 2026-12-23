@@ -8315,6 +8315,11 @@ def led_ayarlarini_getir(_: models.Kullanici = Depends(_personel_girisi_gerekli)
 def led_ayarlarini_guncelle(ayarlar: dict, kullanici: models.Kullanici = Depends(_personel_girisi_gerekli)):
     _rol_dogrula(kullanici, ROL_YONETICI, ROL_OPERATOR)
     mevcut = led_panel.ayarlari_oku()
+    if "huidu_ag_otomatik_duzelt" in ayarlar:
+        ayarlar["huidu_ag_otomatik_duzelt"] = bool(ayarlar["huidu_ag_otomatik_duzelt"])
+        if ayarlar["huidu_ag_otomatik_duzelt"] != bool(mevcut.get("huidu_ag_otomatik_duzelt")):
+            # Kurum ağındaki bir cihazın ayarını değiştirme yetkisi: yalnız yönetici.
+            _rol_dogrula(kullanici, ROL_YONETICI)
     mevcut.update(ayarlar)
     led_panel.ayarlari_kaydet(mevcut)
     # Huidu modunda yeni bekleme yazısı (T.P.A.O.) hemen panelde görünsün.
@@ -8389,8 +8394,27 @@ async def led_panel_kontrol(kullanici: models.Kullanici = Depends(_personel_giri
     if ayarlar.get("led_mod") != "huidu":
         raise HTTPException(400, "LED bağlantı modu Huidu değil")
     paneller = led_panel.huidu_panelleri(ayarlar)
-    await asyncio.to_thread(led_saglik.elle_kontrol, paneller)
+    await asyncio.to_thread(led_saglik.elle_kontrol, paneller, bool(ayarlar.get("huidu_ag_otomatik_duzelt")))
     return {"huidu": True, "paneller": led_saglik.durumlar(paneller)}
+
+
+@app.post("/led/panel-durumu/ag-ayari-yaz", dependencies=[Depends(_modul_gerekli("led"))])
+async def led_ag_ayari_yaz(govde: dict, db: Session = Depends(get_db),
+                           kullanici: models.Kullanici = Depends(_personel_girisi_gerekli)):
+    """Kartın ağ ayarını HD2018 > Ayarlar gibi yazar: IP = ayarlardaki panel adresi, maske ve
+    ağ geçidi = kartın son sağlam okunan ayarı. Yazdıktan sonra yeniden okuyup doğrular (~10-30 sn)."""
+    _rol_dogrula(kullanici, ROL_YONETICI)
+    ayarlar = led_panel.ayarlari_oku()
+    if ayarlar.get("led_mod") != "huidu":
+        raise HTTPException(400, "LED bağlantı modu Huidu değil")
+    paneller = led_panel.huidu_panelleri(ayarlar)
+    panel = next((p for p in paneller if p["host"] == str(govde.get("host"))
+                  and str(p["port"]) == str(govde.get("port"))), None)
+    if panel is None:
+        raise HTTPException(404, "Bu adreste tanımlı LED paneli yok")
+    sonuc = await asyncio.to_thread(led_saglik.ag_ayarini_yaz, panel, "elle")
+    _denetim_kaydet(db, kullanici.kullanici_adi, "led_ag_ayari_yaz", f"{panel.get('ad') or panel['host']}: {sonuc['mesaj']}"[:500])
+    return {"sonuc": sonuc, "huidu": True, "paneller": led_saglik.durumlar(paneller)}
 
 
 @app.get("/led/durum")

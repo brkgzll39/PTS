@@ -5950,6 +5950,7 @@ function _ledHuiduPanelleriniTopla() {
 }
 
 // ---------------------- LED PANEL KONTROLÜ (2026-12) ----------------------
+let _ledPanelSon = [];
 const _LED_DURUM = { cakisma: ["danger", "IP çakışması"], adres_yok: ["danger", "Adreste yok"], port_kapali: ["warning text-dark", "Yanıt vermiyor"] };
 function _ledPanelDurumCiz(v) {
   const kart = document.getElementById("ledPanelDurumKart");
@@ -5957,7 +5958,8 @@ function _ledPanelDurumCiz(v) {
   kart.classList.toggle("d-none", !v.huidu);
   if (!v.huidu) return;
   const zaman = (iso) => iso ? new Date(iso).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }) : "—";
-  document.getElementById("ledPanelDurumTablo").innerHTML = (v.paneller || []).map(p => {
+  _ledPanelSon = v.paneller || [];
+  document.getElementById("ledPanelDurumTablo").innerHTML = _ledPanelSon.map((p, i) => {
     // Elle kontrol alarm üretmez ama sorun bulduysa ve yazılamıyorsa rozet onu göstersin.
     const sorun = p.aktif_sorun || (p.ardisik_hata && _LED_DURUM[p.son_teshis?.durum] ? p.son_teshis.durum : null);
     const [renk, etiket] = sorun ? _LED_DURUM[sorun] || ["danger", "Sorun"]
@@ -5969,9 +5971,16 @@ function _ledPanelDurumCiz(v) {
     const ayar = a ? `<div class="${p.ayar_sorunu ? "text-warning-emphasis fw-semibold" : "text-muted"}">IP ${escapeHtml(a.ip)} · maske ${escapeHtml(a.maske)} · ağ geçidi ${escapeHtml(a.ag_gecidi)}</div>
         ${p.ayar_sorunu ? `<div class="text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> ${escapeHtml(p.ayar_sorunu)}</div>` : ""}`
       : `<div class="text-muted">${p.kart_ayari_okunamadi ? "Ağ ayarı okunamadı (kart aramaya yanıt vermedi)" : "Ağ ayarı henüz okunmadı"}</div>`;
+    // Ağ ayarını yaz (HD2018 > Ayarlar gibi): yalnız yönetici; sağlam ayar bilinmiyorsa kapalı.
+    const sd = p.son_duzeltme;
+    const duzeltme = (sd ? `<div class="${sd.durum === "basarili" ? "text-success" : "text-danger"}">${sd.neden === "otomatik" ? "Otomatik yazım" : "Ayar yazımı"} ${zaman(sd.zaman)}: ${escapeHtml(sd.mesaj)}</div>` : "")
+      + (rolYeterli("yonetici") && a ? `<button type="button" class="btn btn-sm ${p.ayar_sorunu ? "btn-warning" : "btn-outline-secondary"} mt-1 led-ag-yaz" ${p.saglam_ayar && !p.duzeltiliyor ? "" : "disabled"}
+          title="${p.saglam_ayar ? "" : "Kartın sağlam ayarı henüz okunmadı"}"
+          onclick="ledAgAyariYaz(${i})">
+          ${p.duzeltiliyor ? '<span class="spinner-border spinner-border-sm me-1"></span>Yazılıyor…' : '<i class="bi bi-pencil-square me-1"></i>Ağ ayarını yaz'}</button>` : "");
     return `<tr><td class="fw-semibold">${escapeHtml(p.ad || "—")}</td><td><code>${escapeHtml(p.host)}:${p.port}</code></td>
       <td><span class="badge bg-${renk}">${etiket}</span></td><td>${zaman(p.son_basarili)}</td>
-      <td class="small"><div><code>${escapeHtml(p.kart_id || p.kimlik || "—")}</code></div><div class="text-muted">${escapeHtml(p.mac || "MAC henüz okunmadı")}</div>${ayar}</td>
+      <td class="small"><div><code>${escapeHtml(p.kart_id || p.kimlik || "—")}</code></div><div class="text-muted">${escapeHtml(p.mac || "MAC henüz okunmadı")}</div>${ayar}${duzeltme}</td>
       <td class="small">${t ? `${zaman(t.zaman)}<div class="text-muted">${escapeHtml(t.mesaj)}</div>` : '<span class="text-muted">—</span>'}</td></tr>`;
   }).join("") || '<tr><td colspan="6" class="text-center text-muted py-3">Tanımlı panel yok</td></tr>';
 }
@@ -5984,6 +5993,20 @@ async function ledPanelKontrolEt() {
   try { _ledPanelDurumCiz(await apiCagir("/led/panel-durumu/kontrol", { method: "POST" })); toastGoster("LED panelleri kontrol edildi", "basari"); }
   catch (e) { toastGoster(e.message, "hata"); }
   finally { btn.disabled = false; btn.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i>Şimdi kontrol et'; }
+}
+async function ledAgAyariYaz(i) {
+  const p = _ledPanelSon[i];
+  if (!p || !p.saglam_ayar) return;
+  if (!(await onayAl(`${p.ad || p.host} kartına şu ağ ayarı yazılsın mı? IP ${p.host}, maske ${p.saglam_ayar.maske}, ağ geçidi ${p.saglam_ayar.ag_gecidi}. `
+    + "HD2018 > Ayarlar ile aynı komuttur; kart birkaç saniye ağdan çıkabilir. PTS sonra ayarı yeniden okuyup doğrular (10-30 sn)."))) return;
+  toastGoster("Kartın ağ ayarı yazılıyor…", "bilgi");
+  try {
+    const v = await apiCagir("/led/panel-durumu/ag-ayari-yaz", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host: p.host, port: p.port }),
+    });
+    _ledPanelDurumCiz(v);
+    toastGoster(v.sonuc.mesaj, v.sonuc.durum === "basarili" ? "basari" : "hata");
+  } catch (e) { toastGoster(e.message, "hata"); }
 }
 document.addEventListener("shown.bs.tab", (e) => {
   if (e.target?.dataset?.bsTarget === "#led-sekme") ledPanelDurumuYukle();
@@ -6013,6 +6036,7 @@ async function ledAyarlariYukle() {
   document.getElementById("ledHuiduPanelListesi").innerHTML = "";
   paneller.forEach(ledHuiduPanelEkle);
   document.getElementById("ledHuiduIkiBolge").checked = !!ayarlar.huidu_iki_bolge;
+  document.getElementById("ledHuiduAgOtomatik").checked = !!ayarlar.huidu_ag_otomatik_duzelt;
   document.getElementById("ledHuiduGenislik").value = ayarlar.huidu_genislik;
   document.getElementById("ledHuiduBeklemeYazisi").value = ayarlar.huidu_bekleme_yazisi ?? "";
   document.getElementById("ledHuiduBeklemeYazisi2").value = ayarlar.huidu_bekleme_yazisi_2 ?? "";
@@ -6031,6 +6055,7 @@ document.getElementById("ledForm").addEventListener("submit", async (e) => {
     tcp_port: parseInt(document.getElementById("ledTcpPort").value) || 5000,
     huidu_paneller: _ledHuiduPanelleriniTopla(),
     huidu_iki_bolge: document.getElementById("ledHuiduIkiBolge").checked,
+    huidu_ag_otomatik_duzelt: document.getElementById("ledHuiduAgOtomatik").checked,
     huidu_genislik: parseInt(document.getElementById("ledHuiduGenislik").value) || 64,
     huidu_bekleme_yazisi: document.getElementById("ledHuiduBeklemeYazisi").value.trim(),
     huidu_bekleme_yazisi_2: document.getElementById("ledHuiduBeklemeYazisi2").value.trim(),

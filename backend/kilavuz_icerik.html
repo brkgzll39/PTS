@@ -403,7 +403,7 @@
         </ul>
         <p>Bu durumlarda PTS ağda HD2018 gibi kart araması da yapar ve kart başka bir adresten yanıt veriyorsa mesajda yazar
           (ör. "Kart aramaya 169.254.3.4 adresinde yanıt veriyor").</p>
-        <div class="ipucu">PTS kartın IP'sini değiştirmez. Uyarı güvenliklerin Kapı Modu ekranında da sesli olarak "LED panel bağlantı hatası"
+        <div class="ipucu">Yazılamadığında PTS kartın IP'sini kendiliğinden değiştirmez (bkz. aşağıda ağ ayarını yazma). Uyarı güvenliklerin Kapı Modu ekranında da sesli olarak "LED panel bağlantı hatası"
           diye çıkar; görevli sistem yöneticisine haber verir. Kart yeniden yazılabilir hale gelince "düzeldi" bildirimi gelir ve ekrandaki uyarı
           kendiliğinden kalkar.</div>
         <p><b>Kart ayarı kontrolü</b>: PTS 10 dakikada bir kartların ağ ayarını okur. Maske geçersizse (ör. 239.115.211.0), ağ geçidi kartın
@@ -412,6 +412,13 @@
           Cihaz Yönetimi'nden kartı seçip doğru IP (ör. 172.17.1.242), maske 255.255.255.0 ve ağ geçidi 172.17.1.1'i verin. Ayar düzelince
           "düzeldi" bildirimi gelir. Bu alarm Kapı Modu'nda gösterilmez (güvenliğin yapacağı bir şey yok). <b>Şimdi kontrol et</b> ayarı da
           hemen okur.</p>
+        <p><b>Ağ ayarını PTS'nin yazması</b>: PTS, kartın ayarı sağlamken okuduğu maske ve ağ geçidini saklar. Yönetici, tablodaki
+          <b>Ağ ayarını yaz</b> düğmesiyle karta IP olarak panel adresini (ör. 172.17.1.242), maske ve ağ geçidi olarak bu sağlam değerleri
+          yazdırabilir. Bu, HD2018 &gt; Cihaz Yönetimi &gt; <b>Ayarlar</b> ile aynı komuttur. Kart birkaç saniye ağdan çıkabilir; PTS sonra
+          ayarı yeniden okuyup doğrular ve sonucu satırda gösterir. LED ayarlarında <b>Kartın bozuk ağ ayarını otomatik düzelt</b> açıksa
+          (varsayılan kapalı, yalnız yönetici açar) PTS bunu bozukluğu gördüğünde kendisi yapar: aynı kart için en fazla 6 saatte bir, sonucu
+          bildirimle haber verir. PTS yalnız kimliğini tanıdığı karta yazar; adreste başka bir kart varsa ya da sağlam ayar hiç okunmadıysa
+          yazmaz. Kurum ağında bir cihazın ayarını değiştirdiği için bilgi işleme haber verin.</p>
 
         <h3 id="site-nokta">Site / Erişim Noktası</h3>
         <p>Birden fazla tesis ya da kapı yönetiliyorsa siteler ve erişim noktaları burada tanımlanır.</p>

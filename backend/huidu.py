@@ -37,6 +37,7 @@ import socket
 import threading
 import time
 import uuid
+from datetime import datetime
 from typing import Optional, Sequence
 
 from PIL import Image, ImageDraw, ImageFont
@@ -288,7 +289,7 @@ def _tam_oku(s: socket.socket, boyut: int) -> bytes:
 #     68..74  MAC
 #     96..    kart adı (UTF-16LE, ör. "E62_1669371357 NİZAMİYE")
 # İstek HD2018'in gönderdiği baytların aynısıdır (sabit; bilinmeyen alanlar kayıttaki gibi).
-# Kartın IP'sini AYARLAYAN komut henüz kaydedilmedi; PTS ayarı yalnız okur.
+# Ayarı yazan komut aşağıda (ag_ayari_yaz).
 ARAMA_ISTEGI = bytes.fromhex("4854001b00281b" + "00" * 19 + "01000aff2fff89ff06470e0515aa")
 KOMUT_ARA = 0x1B
 ARAMA_KAYNAK_PORTU = 5101          # HD2018'in kullandığı; doluysa rastgele port
@@ -363,10 +364,82 @@ def kart_ara(hedefler: Sequence[str] = ("255.255.255.255",), port: int = VARSAYI
                 kart = arama_yanitini_coz(veri)
                 if kart:
                     kart["yanit_ip"] = yanit_ip
-                    bulunan[kart["kimlik"]] = kart
+                    onceki = bulunan.get(kart["kimlik"])
+                    # Aynı kart birden çok yoldan yanıt verirse kendi IP'sinden geleni tut.
+                    if onceki is None or onceki["yanit_ip"] != onceki["ip"]:
+                        bulunan[kart["kimlik"]] = kart
             return list(bulunan.values())
         finally:
             s.close()
+
+
+# ------------------------------------------------------------------
+# Kartın ağ ayarını yazma (2026-12-23, HD2018 "Ayarlar" kaydından çözüldü)
+# ------------------------------------------------------------------
+# HD2018 Lojman kartına aynı IP/maske/ağ geçidini yeniden yazarken TCP 6101'den tek bir
+# 141 baytlık çerçeve gönderdi; kart standart 31 baytlık onayla (komut 0x10, sıra 2)
+# yanıt verdi. Ekran çerçevelerinden farkı: başlıkta 00 1F ve 19 sıfırın ilk 16'sı
+# kartın kimliği (çerçeve yalnız o karta gider). Gövde (çerçevede ofset):
+#     36..40 IP, 40..44 maske, 44..48 ağ geçidi (BIG-endian; aramada little-endian)
+#     48..54 MAC
+#     74..93 "YYYY/MM/DD HH:MM:SS" (HD2018'in saati), ardından ",,hd2018,<GUID>"
+# Diğer baytların anlamı bilinmiyor: HD2018'in gönderdiği gibi aynen kalır (iki kartın
+# arama yanıtında bu alanlar da aynıydı). Yazı kısmı da aynı uzunlukta kalsın diye
+# HD2018'in metni değiştirilmez; yalnız saat güncellenir.
+KOMUT_AG_AYARI = 0x10
+_AG_AYARI_SABLONU = bytes.fromhex(
+    "4854001f008d10a4fff27c146e2ba79b3427e02283964100000002003900511a"
+    "00000002ac1101f2ffffff00ac11010160002201400000000100110001010000"
+    "001100400011ffffffff323032362f31322f32332031363a34333a30362c2c68"
+    "64323031382c43353638304331432d313841342d343334412d383133312d3644"
+    "3932423244313746384421faaa")
+_AG_AYARI_SIRA = _AG_AYARI_SABLONU[26]
+_SAAT_BICIMI = "%Y/%m/%d %H:%M:%S"
+
+
+def _ip_bayt(ip: str) -> bytes:
+    parcalar = (ip or "").split(".")
+    if len(parcalar) != 4 or not all(p.isdigit() and int(p) < 256 for p in parcalar):
+        raise ValueError(f"geçersiz IPv4 adresi: {ip!r}")
+    return bytes(int(p) for p in parcalar)
+
+
+def ag_ayari_cercevesi(kimlik_hex: str, ip: str, maske: str, ag_gecidi: str, mac: str,
+                       zaman: Optional[datetime] = None) -> bytes:
+    """Kartın ağ ayarını yazan çerçeve (HD2018'in "Ayarlar" çerçevesinin aynısı, alanlar değişik)."""
+    kimlik = bytes.fromhex(kimlik_hex or "")
+    if len(kimlik) != 16:
+        raise ValueError("kart kimliği 16 bayt olmalı")
+    mac_bayt = bytes.fromhex(re.sub(r"[^0-9a-fA-F]", "", mac or ""))
+    if len(mac_bayt) != 6:
+        raise ValueError(f"geçersiz MAC: {mac!r}")
+    b = bytearray(_AG_AYARI_SABLONU)
+    b[7:23] = kimlik
+    b[36:40], b[40:44], b[44:48] = _ip_bayt(ip), _ip_bayt(maske), _ip_bayt(ag_gecidi)
+    b[48:54] = mac_bayt
+    b[74:93] = (zaman or datetime.now()).strftime(_SAAT_BICIMI).encode("ascii")
+    b[-3:-1] = checksum(bytes(b[:-3])).to_bytes(2, "big")
+    return bytes(b)
+
+
+def ag_ayari_yaz(host: str, kimlik_hex: str, ip: str, maske: str, ag_gecidi: str, mac: str,
+                 port: int = VARSAYILAN_PORT, zaman_asimi: float = 5.0) -> None:
+    """Kartın IP/maske/ağ geçidini yazar (HD2018 > Ayarlar gibi). Kart onaylamazsa HuiduHatasi.
+
+    host: kartın ŞU ANKİ adresi (ayar bozuksa yeni IP'den farklı olabilir)."""
+    cer = ag_ayari_cercevesi(kimlik_hex, ip, maske, ag_gecidi, mac)
+    try:
+        with _gonderim_kilidi(host, port):      # PTS'nin ekran yazımıyla karışmasın
+            with socket.create_connection((host, port), timeout=zaman_asimi) as s:
+                s.sendall(cer)
+                onay = _tam_oku(s, ONAY_BOYUTU)
+    except HuiduHatasi:
+        raise
+    except OSError as e:
+        raise HuiduHatasi(f"{host}:{port} ağ ayarı yazılamadı: {e}") from e
+    onay_dogrula(onay, KOMUT_AG_AYARI, _AG_AYARI_SIRA)
+    if onaydaki_kimlik(onay) != kimlik_hex.upper():
+        raise HuiduHatasi(f"{host}:{port} adresinde başka bir kart yanıt verdi ({onaydaki_kimlik(onay)})")
 
 
 def onaydaki_kimlik(onay: bytes) -> str:

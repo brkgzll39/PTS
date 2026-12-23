@@ -9613,3 +9613,34 @@ def test_led_panel_kontrolu_ucu_ve_alarm(client, yetkili_header, monkeypatch, tm
     assert len(client.get("/alarmlar?sadece_acik=true&alarm_tipi=led_panel", headers=yetkili_header).json()) == 1
     assert gonderilen[-1] == ("led_panel", "LED KART AYARI DÜZELDİ: Lojman LED kartının ağ ayarı düzeldi")
     led_saglik._sifirla_test_icin()
+
+
+def test_led_ag_ayari_yazma_ucu_ve_otomatik_ayar_yetkisi(client, yetkili_header, operator_header, monkeypatch, tmp_path):
+    """2026-12-23: kartın ağ ayarını yazma (HD2018 > Ayarlar) yalnız yönetici; otomatik düzeltme ayarını
+    da yalnız yönetici değiştirir."""
+    from backend import led_panel, led_saglik
+    monkeypatch.setattr(led_saglik, "_dosya", lambda: str(tmp_path / "led.json"))
+    led_saglik._sifirla_test_icin()
+    ayar = {**led_panel.VARSAYILAN_AYARLAR, "led_mod": "huidu",
+            "huidu_paneller": [{"ad": "Lojman", "host": "172.17.1.242", "port": 6101}]}
+    monkeypatch.setattr(led_panel, "ayarlari_oku", lambda: ayar)
+    monkeypatch.setattr(led_panel, "ayarlari_kaydet", lambda a: ayar.update(a))
+    monkeypatch.setattr(led_panel, "bekleme_yazisini_goster_arka_planda", lambda: None)
+    assert ayar["huidu_ag_otomatik_duzelt"] is False                        # varsayılan kapalı
+    # Operatör LED ayarlarını kaydedebilir ama otomatik düzeltmeyi açamaz.
+    r = client.put("/led/ayarlar", json={"huidu_mesaj_suresi": 12, "huidu_ag_otomatik_duzelt": False}, headers=operator_header)
+    assert r.status_code == 200
+    assert client.put("/led/ayarlar", json={"huidu_ag_otomatik_duzelt": True}, headers=operator_header).status_code == 403
+    assert client.put("/led/ayarlar", json={"huidu_ag_otomatik_duzelt": True}, headers=yetkili_header).json()[
+        "huidu_ag_otomatik_duzelt"] is True
+    # Yazma ucu: operatöre kapalı, tanımsız panel 404, yönetici için ag_ayarini_yaz çağrılır.
+    yazilan = []
+    monkeypatch.setattr(led_saglik, "ag_ayarini_yaz",
+                        lambda p, neden: yazilan.append((p["host"], neden)) or {"durum": "basarili", "mesaj": "tamam"})
+    govde = {"host": "172.17.1.242", "port": 6101}
+    assert client.post("/led/panel-durumu/ag-ayari-yaz", json=govde, headers=operator_header).status_code == 403
+    assert client.post("/led/panel-durumu/ag-ayari-yaz", json={"host": "1.2.3.4", "port": 6101},
+                       headers=yetkili_header).status_code == 404
+    r = client.post("/led/panel-durumu/ag-ayari-yaz", json=govde, headers=yetkili_header).json()
+    assert r["sonuc"]["durum"] == "basarili" and yazilan == [("172.17.1.242", "elle")]
+    led_saglik._sifirla_test_icin()

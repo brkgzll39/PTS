@@ -15,7 +15,10 @@ PTS ne yapar:
       adres_yok  : adreste hiçbir cihaz yok -> kart adresini kaybetmiş (169.254...)
                    ya da elektriği/kablosu yok
   * Yeni bir sorunda ve düzelince bildirir (BILDIRIM geri çağrısı, main.py kurar).
-Kartın IP'sini PTS DEĞİŞTİRMEZ (HD2018'in IP ayarlama komutu henüz bilinmiyor).
+Kartın ağ ayarını PTS yalnız iki durumda yazar (HD2018 > Ayarlar ile aynı komut):
+yönetici panelden "Ağ ayarını yaz" derse ya da LED ayarlarında "bozuk ağ ayarını
+otomatik düzelt" açıksa (varsayılan kapalı). Yazılan değerler: IP = ayarlardaki panel
+adresi, maske ve ağ geçidi = kartın son SAĞLAM okunan ayarı (dosyada saklanır).
 
 Kart ayarı bekçisi (2026-12, HD2018 kaydından): PTS 10 dakikada bir HD2018 gibi kart
 araması yapıp her kartın kendi bildirdiği IP / maske / ağ geçidini okur. Sahada Lojman
@@ -47,9 +50,13 @@ TEKRAR_BILDIRIM_SN = 3600       # aynı sorun için en fazla saatte bir bildirim
 SORUN_DURUMLARI = ("cakisma", "adres_yok", "port_kapali")
 AYAR_KONTROL_SN = int(os.getenv("PTS_LED_AYAR_KONTROL_SN", "600"))   # kart ayarı okuma aralığı; 0 = kapalı
 AYAR_TEKRAR_BILDIRIM_SN = 6 * 3600   # süren ayar bozukluğu için en fazla 6 saatte bir bildirim
+OTOMATIK_DUZELTME_ARALIK_SN = 6 * 3600   # aynı kart için en fazla 6 saatte bir otomatik yazım
+DOGRULAMA_BEKLEME_SN = 8        # yazdıktan sonra kart ayarı uygularken bekle, sonra yeniden oku
+DOGRULAMA_DENEME = 3            # ... en fazla bu kadar arama (aralarında DOGRULAMA_BEKLEME_SN)
 
 # main.py kurar: BILDIRIM(olay, panel_ad, mesaj); olay "sorun"/"duzeldi" (yazılamıyor)
-# ya da "ayar_sorun"/"ayar_duzeldi" (kartın ağ ayarı bozuk).
+# ya da "ayar_sorun"/"ayar_duzeldi" (kartın ağ ayarı bozuk; otomatik düzeltme
+# başarısızsa da "ayar_sorun").
 BILDIRIM: Optional[Callable[[str, str, str], None]] = None
 
 _kilit = threading.Lock()
@@ -74,13 +81,15 @@ def _yukle() -> None:
     try:
         with open(_dosya(), encoding="utf-8") as f:
             for k, v in (json.load(f) or {}).items():
-                _durumlar[k] = {"kimlik": v.get("kimlik"), "mac": v.get("mac"), "ad": v.get("ad")}
+                _durumlar[k] = {"kimlik": v.get("kimlik"), "mac": v.get("mac"), "ad": v.get("ad"),
+                                "saglam_ayar": v.get("saglam_ayar")}
     except (OSError, ValueError):
         pass
 
 
 def _kaydet() -> None:
-    kalici = {k: {"ad": v.get("ad"), "kimlik": v.get("kimlik"), "mac": v.get("mac")} for k, v in _durumlar.items()}
+    kalici = {k: {"ad": v.get("ad"), "kimlik": v.get("kimlik"), "mac": v.get("mac"), "saglam_ayar": v.get("saglam_ayar")}
+              for k, v in _durumlar.items()}
     try:
         gecici = _dosya() + ".tmp"
         with open(gecici, "w", encoding="utf-8") as f:
@@ -345,12 +354,15 @@ def _arama_notu(panel: dict, d: dict, kartlar: list) -> str:
 
 
 def kart_ayarlarini_kontrol_et(paneller: list, kartlar: Optional[list] = None,
-                               simdi: Optional[float] = None) -> list:
-    """Kartların ağ ayarını okur, bozuksa 'ayar_sorun' bildirir. Kart listesini döner."""
+                               simdi: Optional[float] = None, otomatik_duzelt: bool = False,
+                               arka_planda: bool = True) -> list:
+    """Kartların ağ ayarını okur, bozuksa 'ayar_sorun' bildirir. Kart listesini döner.
+    otomatik_duzelt: LED ayarlarındaki seçenek; açıksa bozuk ayar son sağlam ayarla yazılır."""
     simdi = time.time() if simdi is None else simdi
     if kartlar is None:
         kartlar = kart_ara(_arama_hedefleri(paneller))
     bildirimler = []
+    duzeltilecek = []
     with _kilit:
         kaydet = False
         for p in paneller:
@@ -370,29 +382,116 @@ def kart_ayarlarini_kontrol_et(paneller: list, kartlar: Optional[list] = None,
             metin = "; ".join(sorunlar) or None
             onceki = d.get("ayar_sorunu")
             d["ayar_sorunu"] = metin
+            if not metin and k["ip"] == p["host"]:
+                saglam = {"maske": k["maske"], "ag_gecidi": k["ag_gecidi"]}
+                if d.get("saglam_ayar") != saglam:
+                    d["saglam_ayar"], kaydet = saglam, True
+            oto = bool(metin and otomatik_duzelt and not d.get("duzeltiliyor")
+                       and (d.get("son_otomatik_duzeltme") is None
+                            or simdi - d["son_otomatik_duzeltme"] >= OTOMATIK_DUZELTME_ARALIK_SN))
+            if oto:
+                d["son_otomatik_duzeltme"] = simdi
+                duzeltilecek.append(p)
             if metin:
                 son = d.get("ayar_son_bildirim")
                 if metin != onceki or son is None or simdi - son >= AYAR_TEKRAR_BILDIRIM_SN:
                     d["ayar_son_bildirim"] = simdi
                     bildirimler.append(("ayar_sorun", d, (
                         f"{d['ad']} LED kartının ağ ayarı bozuk: {metin}. Kart yeniden başlayınca ağdan düşebilir; "
-                        f"HD2018'den doğru IP, maske ve ağ geçidini verin.")))
+                        + ("PTS son sağlam ayarı otomatik olarak yeniden yazıyor." if oto
+                           else "HD2018'den doğru IP, maske ve ağ geçidini verin."))))
             elif onceki:
                 d["ayar_son_bildirim"] = None
+                yazan = " PTS kartın ayarını yeniden yazdı." if d.get("duzeltiliyor") else ""
                 bildirimler.append(("ayar_duzeldi", d, (
                     f"{d['ad']} LED kartının ağ ayarı düzeldi (IP {k['ip']}, maske {k['maske']}, "
-                    f"ağ geçidi {k['ag_gecidi']}).")))
+                    f"ağ geçidi {k['ag_gecidi']}).{yazan}")))
         if kaydet:
             _kaydet()
     for olay, d, mesaj in bildirimler:
         logger.warning("LED panel %s: %s", d["ad"], mesaj)
         _bildir(olay, d, mesaj)
+    for p in duzeltilecek:
+        if arka_planda:
+            threading.Thread(target=ag_ayarini_yaz, args=(p, "otomatik"), name="led-ayar-duzelt", daemon=True).start()
+        else:
+            ag_ayarini_yaz(p, "otomatik")
     return kartlar
 
 
-def elle_kontrol(paneller: list) -> None:
+def ag_ayarini_yaz(panel: dict, neden: str = "elle", kartlar: Optional[list] = None) -> dict:
+    """Kartın ağ ayarını yazar (HD2018 > Ayarlar gibi) ve yeniden okuyup doğrular.
+
+    neden: "elle" (yönetici düğmesi) ya da "otomatik" (bekçi). Otomatikte başarısızlık
+    bildirilir; elle yapılanda sonuç yalnız döner. Döner: {"durum": "basarili"/"basarisiz", "mesaj"}."""
+    with _kilit:
+        d = _durum(panel)
+        if d.get("duzeltiliyor"):
+            return {"durum": "basarisiz", "mesaj": "Bu kartın ayarı zaten yazılıyor; biraz sonra yeniden deneyin."}
+        d["duzeltiliyor"] = True
+    try:
+        sonuc = _ag_ayarini_yaz(panel, d, kartlar)
+    except Exception as exc:     # beklenmeyen hata bekçiyi durdurmasın
+        logger.exception("LED kart ayarı yazılamadı")
+        sonuc = {"durum": "basarisiz", "mesaj": f"Beklenmeyen hata: {exc}"}
+    with _kilit:
+        d["duzeltiliyor"] = False
+        d["son_duzeltme"] = {**sonuc, "neden": neden, "zaman": datetime.now().isoformat(timespec="seconds")}
+    log = logger.info if sonuc["durum"] == "basarili" else logger.warning
+    log("LED panel %s ağ ayarı yazımı (%s): %s", d["ad"], neden, sonuc["mesaj"])
+    if neden == "otomatik" and sonuc["durum"] != "basarili":
+        _bildir("ayar_sorun", d, f"{d['ad']} LED kartının ağ ayarı otomatik düzeltilemedi: {sonuc['mesaj']} "
+                                 f"HD2018 ile düzeltin.")
+    return sonuc
+
+
+def _ag_ayarini_yaz(panel: dict, d: dict, kartlar: Optional[list]) -> dict:
+    hedefler = _arama_hedefleri([panel])
+    if kartlar is None:
+        kartlar = kart_ara(hedefler)
+    with _kilit:
+        k = _kart_eslestir(panel, d, kartlar)
+        saglam = d.get("saglam_ayar")
+        kimlik = d.get("kimlik")
+    if k is None:
+        return {"durum": "basarisiz", "mesaj": "Kart ağdaki aramaya yanıt vermedi; PTS ona ulaşamıyor."}
+    if not kimlik:
+        return {"durum": "basarisiz", "mesaj": "Kartın kimliği henüz öğrenilmedi; ayar yazılmadı."}
+    if k["kimlik"] != kimlik:
+        return {"durum": "basarisiz", "mesaj": (f"Adreste PTS'nin tanıdığı karttan farklı bir kart yanıt veriyor "
+                                                f"({huidu.kimlik_guid(k['kimlik'])}); ayar yazılmadı.")}
+    if not saglam:
+        return {"durum": "basarisiz", "mesaj": "Kartın sağlam maske/ağ geçidi henüz bilinmiyor; ayar yazılmadı."}
+    hedef = {"ip": panel["host"], "maske": saglam["maske"], "ag_gecidi": saglam["ag_gecidi"]}
+    if not _ip_mi(hedef["ip"]) or ag_ayari_sorunlari(hedef, panel["host"]):
+        return {"durum": "basarisiz", "mesaj": f"Yazılacak ayar geçersiz ({hedef}); ayar yazılmadı."}
+    # Önce kartın kendi bildirdiği IP, olmazsa yanıtın geldiği adres (sahada ikisi aynı).
+    hata = None
+    for adres in dict.fromkeys(a for a in (k["ip"], k.get("yanit_ip")) if a):
+        try:
+            huidu.ag_ayari_yaz(adres, k["kimlik"], hedef["ip"], hedef["maske"], hedef["ag_gecidi"], k["mac"],
+                               port=int(panel["port"]))
+            hata = None
+            break
+        except (huidu.HuiduHatasi, ValueError) as exc:
+            hata = exc
+    if hata is not None:
+        return {"durum": "basarisiz", "mesaj": f"Kart ayarı kabul etmedi ya da ulaşılamadı ({hata})."}
+    # Doğrulama: kart yeni ayarı bildiriyor mu?
+    yazilan = f"IP {hedef['ip']}, maske {hedef['maske']}, ağ geçidi {hedef['ag_gecidi']}"
+    for _ in range(DOGRULAMA_DENEME):
+        time.sleep(DOGRULAMA_BEKLEME_SN)
+        yeni = kart_ara(hedefler)
+        k2 = next((x for x in yeni if x["kimlik"] == kimlik), None)
+        if k2 and all(k2[a] == hedef[a] for a in ("ip", "maske", "ag_gecidi")):
+            kart_ayarlarini_kontrol_et([panel], yeni)       # "düzeldi" bildirimi + tablo
+            return {"durum": "basarili", "mesaj": f"Kart onayladı ve yeni ayarı bildiriyor: {yazilan}."}
+    return {"durum": "basarisiz", "mesaj": f"Kart komutu onayladı ama yeniden okunan ayar beklenen değil ({yazilan})."}
+
+
+def elle_kontrol(paneller: list, otomatik_duzelt: bool = False) -> None:
     """'Şimdi kontrol et': tek kart araması + her panel için teşhis."""
-    kartlar = kart_ayarlarini_kontrol_et(paneller)
+    kartlar = kart_ayarlarini_kontrol_et(paneller, otomatik_duzelt=otomatik_duzelt)
     for p in paneller:
         elle_teshis(p, kartlar)
 
@@ -414,7 +513,8 @@ def ayar_bekcisini_baslat(ilk_bekleme: float = 60) -> None:
                 from backend import led_panel
                 ayarlar = led_panel.ayarlari_oku()
                 if ayarlar.get("led_mod") == "huidu":
-                    kart_ayarlarini_kontrol_et(led_panel.huidu_panelleri(ayarlar))
+                    kart_ayarlarini_kontrol_et(led_panel.huidu_panelleri(ayarlar),
+                                               otomatik_duzelt=bool(ayarlar.get("huidu_ag_otomatik_duzelt")))
             except Exception:
                 logger.exception("LED kart ayarı kontrolünde hata")
             time.sleep(AYAR_KONTROL_SN)
@@ -436,6 +536,8 @@ def durumlar(paneller: list) -> list:
                 "aktif_sorun": d.get("aktif_sorun"), "son_teshis": d.get("son_teshis"),
                 "kart_id": huidu.kimlik_guid(d.get("kimlik")), "kart_ayari": d.get("kart_ayari"),
                 "kart_ayari_okunamadi": d.get("kart_ayari_okunamadi"), "ayar_sorunu": d.get("ayar_sorunu"),
+                "saglam_ayar": d.get("saglam_ayar"), "duzeltiliyor": bool(d.get("duzeltiliyor")),
+                "son_duzeltme": d.get("son_duzeltme"),
             })
     return sonuc
 

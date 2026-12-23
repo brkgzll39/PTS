@@ -77,6 +77,10 @@ VARSAYILAN_AYARLAR = {
     # olarak kullanılır (eski kurulumlar). Ör. NİZAMİYE paneli yalnızca nizamiye
     # giriş/çıkış kameralarını, LOJMAN paneli yalnızca lojman kameralarını gösterir.
     "huidu_paneller": [],
+    # Kartın ağ ayarı bozulursa (maske/ağ geçidi/IP, 2026-12 saha: Lojman) PTS onu HD2018'in
+    # "Ayarlar" komutuyla son sağlam ayara geri yazsın mı (bkz. led_saglik). Varsayılan kapalı;
+    # yalnız yönetici açabilir.
+    "huidu_ag_otomatik_duzelt": False,
 }
 
 

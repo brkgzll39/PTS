@@ -195,7 +195,8 @@ class SahteKart:
                         # Gerçek kart gibi: 0x19/0x1A, 0x18'in sayacını taşımıyorsa 05 ile reddedilir.
                         if c[6] == huidu.KOMUT_BASLA:
                             acik_sayac = c[28:30]
-                        durum = bytes(6) if c[28:30] == acik_sayac else b"\x05" + bytes(5)
+                        ret = c[6] in (huidu.KOMUT_BITMAP, huidu.KOMUT_BITIR) and c[28:30] != acik_sayac
+                        durum = b"\x05" + bytes(5) if ret else bytes(6)
                         baglanti.sendall(_onay(c[6], c[26], durum))
 
     def kapat(self):
@@ -682,3 +683,65 @@ def test_kart_ara_yanit_yoksa_bos_doner():
         assert huidu.kart_ara(["127.0.0.1"], port=s.getsockname()[1], sure=0.3, kaynak_port=0) == []
     finally:
         s.close()
+
+
+# ------------------------------------------------------------------ ağ ayarını yazma (2026-12-23)
+# HD2018 > Ayarlar: Lojman kartına aynı değerler yeniden yazılırken (Nizamiye PC kaydı).
+YAKALANAN_AG_AYARI = bytes.fromhex(
+    "4854001f008d10a4fff27c146e2ba79b3427e02283964100000002003900511a"
+    "00000002ac1101f2ffffff00ac11010160002201400000000100110001010000"
+    "001100400011ffffffff323032362f31322f32332031363a34333a30362c2c68"
+    "64323031382c43353638304331432d313841342d343334412d383133312d3644"
+    "3932423244313746384421faaa")
+YAKALANAN_AG_AYARI_ONAYI = bytes.fromhex("4852a4fff27c146e2ba79b3427e022839641001c1000000000000002087faa")
+
+
+def test_ag_ayari_cercevesi_hd2018_ile_ayni():
+    from datetime import datetime
+    c = huidu.ag_ayari_cercevesi("A4FFF27C146E2BA79B3427E022839641", "172.17.1.242", "255.255.255.0",
+                                 "172.17.1.1", "60:00:22:01:40:00", datetime(2026, 12, 23, 16, 43, 6))
+    assert c == YAKALANAN_AG_AYARI
+    # Kartın bu çerçeveye onayı, ekran komutlarının onayıyla aynı biçimde (komut 0x10, sıra 2).
+    huidu.onay_dogrula(YAKALANAN_AG_AYARI_ONAYI, huidu.KOMUT_AG_AYARI, c[26])
+
+
+def test_ag_ayari_cercevesi_alanlari():
+    from datetime import datetime
+    c = huidu.ag_ayari_cercevesi(CIHAZ_ID.hex(), "172.17.1.224", "255.255.255.0", "172.17.1.1",
+                                 "60-00-22-00-01-D1", datetime(2027, 1, 2, 3, 4, 5))
+    assert len(c) == len(YAKALANAN_AG_AYARI) and c[:7] == YAKALANAN_AG_AYARI[:7]
+    assert c[7:23] == CIHAZ_ID and c[36:40] == bytes([172, 17, 1, 224]) and c[48:54] == bytes.fromhex("6000220001d1")
+    assert c[74:93] == b"2027/01/02 03:04:05" and c[93:101] == b",,hd2018"
+    assert huidu.checksum(c[:-3]) == int.from_bytes(c[-3:-1], "big") and c[-1] == 0xAA
+    # Bilinmeyen alanlar HD2018'deki gibi kalır.
+    assert c[23:36] == YAKALANAN_AG_AYARI[23:36] and c[54:74] == YAKALANAN_AG_AYARI[54:74]
+
+
+@pytest.mark.parametrize("alanlar", [
+    {"kimlik_hex": "ABCD"}, {"ip": "172.17.1"}, {"maske": "255.255.255.256"}, {"ag_gecidi": ""}, {"mac": "60:00:22"},
+])
+def test_gecersiz_ag_ayari_reddedilir(alanlar):
+    v = {"kimlik_hex": CIHAZ_ID.hex(), "ip": "172.17.1.224", "maske": "255.255.255.0", "ag_gecidi": "172.17.1.1",
+         "mac": "60:00:22:00:01:d1", **alanlar}
+    with pytest.raises(ValueError):
+        huidu.ag_ayari_cercevesi(**v)
+
+
+def test_ag_ayari_yaz_karta_gonderir_onayi_dogrular(kart):
+    huidu.ag_ayari_yaz("127.0.0.1", CIHAZ_ID.hex(), "172.17.1.224", "255.255.255.0", "172.17.1.1",
+                       "60:00:22:00:01:d1", port=kart.port, zaman_asimi=2)
+    assert len(kart.cerceveler) == 1 and kart.cerceveler[0][6] == huidu.KOMUT_AG_AYARI
+    # Başka kartın kimliğiyle: kart (sahte) kendi kimliğiyle yanıt verir -> reddedilir.
+    with pytest.raises(huidu.HuiduHatasi, match="başka bir kart"):
+        huidu.ag_ayari_yaz("127.0.0.1", "A4FFF27C146E2BA79B3427E022839641", "172.17.1.242", "255.255.255.0",
+                           "172.17.1.1", "60:00:22:01:40:00", port=kart.port, zaman_asimi=2)
+
+
+def test_ag_ayari_yaz_kart_reddederse_hata():
+    k = SahteKart(onayla=False)            # onay göndermez
+    try:
+        with pytest.raises(huidu.HuiduHatasi):
+            huidu.ag_ayari_yaz("127.0.0.1", CIHAZ_ID.hex(), "172.17.1.224", "255.255.255.0", "172.17.1.1",
+                               "60:00:22:00:01:d1", port=k.port, zaman_asimi=0.5)
+    finally:
+        k.kapat()

@@ -1918,7 +1918,7 @@
           <thead class="table-light"><tr><th>Panel</th><th>Adres</th><th>Durum</th><th>Son başarılı yazım</th><th>Kart ID / MAC / ağ ayarı</th><th>Son kontrol</th></tr></thead>
           <tbody id="ledPanelDurumTablo"></tbody>
         </table></div>
-        <div class="small text-muted px-3 py-2">Panele üst üste yazılamazsa PTS kartın adresine bakar: adreste başka bir cihaz varsa (IP çakışması) ya da kart adresini kaybetmişse (169.254.x.x'e düşmüşse) "LED paneline yazılamıyor" alarmı ve bildirimi gelir. Ayrıca 10 dakikada bir kartın kendi ağ ayarı okunur; maske, ağ geçidi ya da IP bozulmuşsa panel daha çalışırken "LED kartının ağ ayarı bozuk" alarmı gelir. Kartın IP'si PTS tarafından değiştirilmez; HD2018 ile yeniden verilir.</div></div>
+        <div class="small text-muted px-3 py-2">Panele üst üste yazılamazsa PTS kartın adresine bakar: adreste başka bir cihaz varsa (IP çakışması) ya da kart adresini kaybetmişse (169.254.x.x'e düşmüşse) "LED paneline yazılamıyor" alarmı ve bildirimi gelir. Ayrıca 10 dakikada bir kartın kendi ağ ayarı okunur; maske, ağ geçidi ya da IP bozulmuşsa panel daha çalışırken "LED kartının ağ ayarı bozuk" alarmı gelir. Yönetici <b>Ağ ayarını yaz</b> ile kartın sağlam ayarını yeniden yazdırabilir (HD2018 &gt; Ayarlar ile aynı); LED ayarlarından otomatik düzeltme de açılabilir.</div></div>
       </div>
       <div class="row">
         <div class="col-lg-6">
@@ -1986,6 +1986,13 @@
                     <input class="form-check-input" type="checkbox" id="ledHuiduIkiBolge">
                     <label class="form-check-label small" for="ledHuiduIkiBolge">
                       İki bölge (32 px yüksek panel, ör. 64x32: durum üst, plaka alt yarıda)
+                    </label>
+                  </div>
+                  <div class="form-check mb-2">
+                    <input class="form-check-input" type="checkbox" id="ledHuiduAgOtomatik" data-rol-min="yonetici">
+                    <label class="form-check-label small" for="ledHuiduAgOtomatik">
+                      Kartın bozuk ağ ayarını otomatik düzelt (HD2018 &gt; Ayarlar gibi: IP = panel adresi, maske ve ağ geçidi =
+                      kartın son sağlam ayarı; en fazla 6 saatte bir, sonuç bildirilir. Yalnız yönetici değiştirebilir.)
                     </label>
                   </div>
                 </div>
