@@ -19,6 +19,8 @@ backend/config.json
 backend/database_config.json
 backend/auth_secret.key
 veritabani/*.db
+veritabani/*.db-shm
+veritabani/*.db-wal
 disa_aktarilanlar/*
 goruntuler/*
 installer/output/
